@@ -30,6 +30,9 @@ public class RateCardConfiguration : IEntityTypeConfiguration<RateCard>
         builder.Property(e => e.VehicleId)
                .HasColumnName("vehicle_id");
 
+        builder.Property(e => e.ImplementMasterId)
+               .HasColumnName("implement_master_id");
+
         builder.Property(e => e.ImplementAssetId)
                .HasColumnName("implement_asset_id");
 
@@ -71,6 +74,12 @@ public class RateCardConfiguration : IEntityTypeConfiguration<RateCard>
         builder.HasOne(e => e.Vehicle)
                .WithMany(v => v.RateCards)
                .HasForeignKey(e => e.VehicleId)
+               .IsRequired(false)
+               .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.ImplementMaster)
+               .WithMany()
+               .HasForeignKey(e => e.ImplementMasterId)
                .IsRequired(false)
                .OnDelete(DeleteBehavior.Restrict);
 

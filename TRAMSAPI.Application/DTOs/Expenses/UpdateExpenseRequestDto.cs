@@ -12,6 +12,8 @@ public class UpdateExpenseRequestDto
 
     public long? VehicleId { get; set; }
 
+    public long? ImplementAssetId { get; set; }
+
     public long? VehicleMaintenanceRecordId { get; set; }
 
     [Required(ErrorMessage = "Expense date is required.")]

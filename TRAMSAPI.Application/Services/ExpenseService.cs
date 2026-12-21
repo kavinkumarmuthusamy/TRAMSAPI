@@ -96,6 +96,7 @@ public class ExpenseService : BaseService, IExpenseService
                 request.ExpenseCategoryId,
                 request.IsForVehicle,
                 request.VehicleId,
+                request.ImplementAssetId,
                 request.VehicleMaintenanceRecordId,
                 currentCategoryId: null);
 
@@ -110,6 +111,7 @@ public class ExpenseService : BaseService, IExpenseService
                 ExpenseCategoryId = request.ExpenseCategoryId,
                 IsForVehicle = request.IsForVehicle,
                 VehicleId = request.IsForVehicle ? request.VehicleId : null,
+                ImplementAssetId = request.IsForVehicle ? null : request.ImplementAssetId,
                 VehicleMaintenanceRecordId = request.IsForVehicle ? request.VehicleMaintenanceRecordId : null,
                 ExpenseDate = request.ExpenseDate,
                 Title = request.Title.Trim(),
@@ -146,6 +148,7 @@ public class ExpenseService : BaseService, IExpenseService
                 request.ExpenseCategoryId,
                 request.IsForVehicle,
                 request.VehicleId,
+                request.ImplementAssetId,
                 request.VehicleMaintenanceRecordId,
                 currentCategoryId: expense.ExpenseCategoryId);
 
@@ -157,6 +160,7 @@ public class ExpenseService : BaseService, IExpenseService
             expense.ExpenseCategoryId = request.ExpenseCategoryId;
             expense.IsForVehicle = request.IsForVehicle;
             expense.VehicleId = request.IsForVehicle ? request.VehicleId : null;
+            expense.ImplementAssetId = request.IsForVehicle ? null : request.ImplementAssetId;
             expense.VehicleMaintenanceRecordId = request.IsForVehicle ? request.VehicleMaintenanceRecordId : null;
             expense.ExpenseDate = request.ExpenseDate;
             expense.Title = request.Title.Trim();
@@ -204,6 +208,7 @@ public class ExpenseService : BaseService, IExpenseService
         long expenseCategoryId,
         bool isForVehicle,
         long? vehicleId,
+        long? implementAssetId,
         long? vehicleMaintenanceRecordId,
         long? currentCategoryId) =>
         _repository.ValidateExpenseReferencesAsync(
@@ -211,6 +216,7 @@ public class ExpenseService : BaseService, IExpenseService
             expenseCategoryId,
             isForVehicle,
             vehicleId,
+            implementAssetId,
             vehicleMaintenanceRecordId,
             currentCategoryId);
 
@@ -223,6 +229,9 @@ public class ExpenseService : BaseService, IExpenseService
         IsForVehicle = expense.IsForVehicle,
         VehicleId = expense.VehicleId,
         VehicleNumber = expense.Vehicle?.VehicleNumber,
+        ImplementAssetId = expense.ImplementAssetId,
+        ImplementCode = expense.ImplementAsset?.ImplementCode,
+        ImplementName = expense.ImplementAsset?.Name,
         VehicleMaintenanceRecordId = expense.VehicleMaintenanceRecordId,
         ExpenseDate = expense.ExpenseDate,
         Title = expense.Title,

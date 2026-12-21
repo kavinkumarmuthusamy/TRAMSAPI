@@ -30,6 +30,9 @@ public class ExpenseConfiguration : IEntityTypeConfiguration<Expense>
         builder.Property(e => e.VehicleId)
                .HasColumnName("vehicle_id");
 
+        builder.Property(e => e.ImplementAssetId)
+               .HasColumnName("implement_asset_id");
+
         builder.Property(e => e.VehicleMaintenanceRecordId)
                .HasColumnName("vehicle_maintenance_record_id");
 
@@ -80,6 +83,11 @@ public class ExpenseConfiguration : IEntityTypeConfiguration<Expense>
         builder.HasOne(e => e.Vehicle)
                .WithMany(v => v.Expenses)
                .HasForeignKey(e => e.VehicleId)
+               .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.ImplementAsset)
+               .WithMany()
+               .HasForeignKey(e => e.ImplementAssetId)
                .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.VehicleMaintenanceRecord)

@@ -91,7 +91,15 @@ public class FinancialRepository : IFinancialRepository
     {
         var query = _context.AmountTallies
             .AsNoTracking()
-            .Where(t => t.TenantId == tenantId);
+            .Where(t => t.TenantId == tenantId &&
+                        (!t.JobCrewId.HasValue ||
+                         (t.JobCrewAssignment != null &&
+                          !t.JobCrewAssignment.IsDelete &&
+                          t.JobCrewAssignment.JobVehicleLog != null &&
+                          !t.JobCrewAssignment.JobVehicleLog.IsDelete &&
+                          t.JobCrewAssignment.JobVehicleLog.Job != null &&
+                          !t.JobCrewAssignment.JobVehicleLog.Job.IsDelete &&
+                          t.JobCrewAssignment.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)));
 
         if (filter.UserId.HasValue)
             query = query.Where(t => t.UserId == filter.UserId.Value);
@@ -158,7 +166,17 @@ public class FinancialRepository : IFinancialRepository
             .Include(t => t.JobCrewAssignment)
                 .ThenInclude(c => c!.JobVehicleLog)
                     .ThenInclude(l => l!.Vehicle)
-            .FirstOrDefaultAsync(t => t.TenantId == tenantId && t.AmountTallyId == id, ct);
+            .FirstOrDefaultAsync(t =>
+                t.TenantId == tenantId &&
+                t.AmountTallyId == id &&
+                (!t.JobCrewId.HasValue ||
+                 (t.JobCrewAssignment != null &&
+                  !t.JobCrewAssignment.IsDelete &&
+                  t.JobCrewAssignment.JobVehicleLog != null &&
+                  !t.JobCrewAssignment.JobVehicleLog.IsDelete &&
+                  t.JobCrewAssignment.JobVehicleLog.Job != null &&
+                  !t.JobCrewAssignment.JobVehicleLog.Job.IsDelete &&
+                  t.JobCrewAssignment.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)), ct);
 
     public async Task<IReadOnlyList<UnsettledCrewAssignmentDto>> GetUnsettledCrewAssignmentsAsync(
         long tenantId,
@@ -167,7 +185,16 @@ public class FinancialRepository : IFinancialRepository
     {
         var query = _context.JobCrewAssignments
             .AsNoTracking()
-            .Where(c => c.TenantId == tenantId && !c.IsSettled && c.JobVehicleLog != null && c.JobVehicleLog.Job != null);
+            .Where(c => c.TenantId == tenantId &&
+                        !c.IsDelete &&
+                        !c.IsSettled &&
+                        c.User != null &&
+                        !c.User.IsDelete &&
+                        c.JobVehicleLog != null &&
+                        !c.JobVehicleLog.IsDelete &&
+                        c.JobVehicleLog.Job != null &&
+                        !c.JobVehicleLog.Job.IsDelete &&
+                        c.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled);
 
         if (userId.HasValue)
             query = query.Where(c => c.UserId == userId.Value);
@@ -194,7 +221,10 @@ public class FinancialRepository : IFinancialRepository
     }
 
     public Task<JobCrewAssignment?> GetCrewAssignmentByIdAsync(long tenantId, long jobCrewId, CancellationToken ct = default) =>
-        _context.JobCrewAssignments.FirstOrDefaultAsync(c => c.TenantId == tenantId && c.JobCrewId == jobCrewId, ct);
+        _context.JobCrewAssignments
+            .Include(c => c.JobVehicleLog)
+                .ThenInclude(l => l!.Job)
+            .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.JobCrewId == jobCrewId, ct);
 
     public async Task SetCrewSettledStatusAsync(long tenantId, long jobCrewId, bool isSettled, CancellationToken ct = default)
     {
@@ -364,6 +394,10 @@ public class FinancialRepository : IFinancialRepository
             .Where(c => c.TenantId == tenantId
                         && c.UserId == userId
                         && c.JobVehicleLog != null
+                        && !c.JobVehicleLog.IsDelete
+                        && c.JobVehicleLog.Job != null
+                        && !c.JobVehicleLog.Job.IsDelete
+                        && c.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled
                         && c.JobVehicleLog.WorkDate >= startDate
                         && c.JobVehicleLog.WorkDate <= endDate)
             .ToListAsync(ct);
@@ -374,7 +408,15 @@ public class FinancialRepository : IFinancialRepository
                         && t.UserId == userId
                         && t.CreatedAt >= startUtc
                         && t.CreatedAt <= endUtc
-                        && (t.TransactionType == TransactionType.Salary || t.TransactionType == TransactionType.Bonus))
+                        && (t.TransactionType == TransactionType.Salary || t.TransactionType == TransactionType.Bonus)
+                        && (!t.JobCrewId.HasValue ||
+                            (t.JobCrewAssignment != null &&
+                             !t.JobCrewAssignment.IsDelete &&
+                             t.JobCrewAssignment.JobVehicleLog != null &&
+                             !t.JobCrewAssignment.JobVehicleLog.IsDelete &&
+                             t.JobCrewAssignment.JobVehicleLog.Job != null &&
+                             !t.JobCrewAssignment.JobVehicleLog.Job.IsDelete &&
+                             t.JobCrewAssignment.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)))
             .SumAsync(t => (decimal?)t.Amount + (t.Incentive ?? 0m), ct) ?? 0m;
 
         return new MonthlyPayrollContextData
@@ -403,7 +445,10 @@ public class FinancialRepository : IFinancialRepository
         _context.Users.AnyAsync(u => u.TenantId == tenantId && u.UserId == userId, ct);
 
     public Task<bool> VehicleTypeExistsAsync(long tenantId, long vehicleTypeId, CancellationToken ct = default) =>
-        _context.VehicleTypes.AnyAsync(t => (t.TenantId == tenantId || t.TenantId == 0) && t.VehicleTypeId == vehicleTypeId, ct);
+        _context.VehicleTypes.AnyAsync(t =>
+            (t.TenantId == tenantId || t.TenantId == 0) &&
+            t.VehicleTypeId == vehicleTypeId &&
+            t.Status != VehicleMasterStatus.Deleted, ct);
 
     public Task<bool> VehicleExistsAsync(long tenantId, long vehicleId, CancellationToken ct = default) =>
         _context.Vehicles.AnyAsync(v => v.TenantId == tenantId && v.VehicleId == vehicleId, ct);
@@ -427,12 +472,13 @@ SELECT
 FROM (
     SELECT COUNT(*)::bigint AS ""TotalJobs"", COALESCE(SUM(total_amount), 0) AS ""TotalJobAmount""
     FROM trams.tb_trams_job
-    WHERE tenant_id = @tid AND is_delete = false
+    WHERE tenant_id = @tid AND is_delete = false AND job_status != 4
 ) j
 CROSS JOIN (
-    SELECT COALESCE(SUM(collected_amount), 0) AS ""TotalCollected"", COALESCE(SUM(COALESCE(discount, 0)), 0) AS ""TotalDiscount""
-    FROM trams.tb_trams_job_payment
-    WHERE tenant_id = @tid AND is_delete = false
+    SELECT COALESCE(SUM(p.collected_amount), 0) AS ""TotalCollected"", COALESCE(SUM(COALESCE(p.discount, 0)), 0) AS ""TotalDiscount""
+    FROM trams.tb_trams_job_payment p
+    INNER JOIN trams.tb_trams_job jb ON jb.job_id = p.job_id AND jb.tenant_id = p.tenant_id
+    WHERE p.tenant_id = @tid AND p.is_delete = false AND jb.is_delete = false AND jb.job_status != 4
 ) p";
 
         var row = await _context.Database
@@ -462,7 +508,7 @@ CROSS JOIN (
     {
         var jobsQuery = _context.Jobs
             .AsNoTracking()
-            .Where(j => j.TenantId == tenantId);
+            .Where(j => j.TenantId == tenantId && j.JobStatus != JobStatusType.Cancelled);
 
         if (filter.FromDate.HasValue)
             jobsQuery = jobsQuery.Where(j => j.JobStartDate >= filter.FromDate.Value);
@@ -566,12 +612,20 @@ CROSS JOIN (
                 VehicleNumber = v.VehicleNumber,
                 ModelName = v.ModelName,
                 JobsCount = _context.JobVehicleLogs
-                    .Where(l => l.TenantId == tenantId && l.VehicleId == v.VehicleId)
+                    .Where(l => l.TenantId == tenantId &&
+                                l.VehicleId == v.VehicleId &&
+                                l.Job != null &&
+                                !l.Job.IsDelete &&
+                                l.Job.JobStatus != JobStatusType.Cancelled)
                     .Select(l => l.JobId)
                     .Distinct()
                     .Count(),
                 TotalJobRevenue = _context.JobVehicleLogs
-                    .Where(l => l.TenantId == tenantId && l.VehicleId == v.VehicleId)
+                    .Where(l => l.TenantId == tenantId &&
+                                l.VehicleId == v.VehicleId &&
+                                l.Job != null &&
+                                !l.Job.IsDelete &&
+                                l.Job.JobStatus != JobStatusType.Cancelled)
                     .Sum(l => (decimal?)l.LineTotalAmount) ?? 0m,
                 TotalExpenses = _context.Expenses
                     .Where(e => e.TenantId == tenantId && e.VehicleId == v.VehicleId)
@@ -611,7 +665,14 @@ CROSS JOIN (
                         !u.IsSystemUser &&
                         (_context.DriverOperatorDetails.Any(d => d.TenantId == tenantId && d.UserId == u.UserId) ||
                          _context.SalaryConfigs.Any(sc => sc.TenantId == tenantId && sc.UserId == u.UserId && sc.IsActive) ||
-                         _context.JobCrewAssignments.Any(ca => ca.TenantId == tenantId && ca.UserId == u.UserId)));
+                         _context.JobCrewAssignments.Any(ca =>
+                             ca.TenantId == tenantId &&
+                             ca.UserId == u.UserId &&
+                             ca.JobVehicleLog != null &&
+                             !ca.JobVehicleLog.IsDelete &&
+                             ca.JobVehicleLog.Job != null &&
+                             !ca.JobVehicleLog.Job.IsDelete &&
+                             ca.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)));
 
         if (filter.NormalizedSearch is { } s)
         {
@@ -644,21 +705,62 @@ CROSS JOIN (
                     .Select(sc => (SalaryBasisType?)sc.SalaryBasis)
                     .FirstOrDefault(),
                 CompletedJobs = _context.JobCrewAssignments
-                    .Where(c => c.TenantId == tenantId && c.UserId == u.UserId && c.JobVehicleLog != null)
+                    .Where(c => c.TenantId == tenantId &&
+                                c.UserId == u.UserId &&
+                                c.JobVehicleLog != null &&
+                                !c.JobVehicleLog.IsDelete &&
+                                c.JobVehicleLog.Job != null &&
+                                !c.JobVehicleLog.Job.IsDelete &&
+                                c.JobVehicleLog.Job.JobStatus == JobStatusType.Completed)
                     .Select(c => c.JobVehicleLog!.JobId)
                     .Distinct()
                     .Count(),
                 TotalEarnedWages = _context.JobCrewAssignments
-                    .Where(c => c.TenantId == tenantId && c.UserId == u.UserId)
+                    .Where(c => c.TenantId == tenantId &&
+                                c.UserId == u.UserId &&
+                                c.JobVehicleLog != null &&
+                                !c.JobVehicleLog.IsDelete &&
+                                c.JobVehicleLog.Job != null &&
+                                !c.JobVehicleLog.Job.IsDelete &&
+                                c.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)
                     .Sum(c => (decimal?)(c.EarnedAmount + (c.BataAllowance ?? 0m))) ?? 0m,
                 TotalPaidSalaryAndBonuses = _context.AmountTallies
-                    .Where(t => t.TenantId == tenantId && t.UserId == u.UserId && (t.TransactionType == TransactionType.Salary || t.TransactionType == TransactionType.Bonus))
+                    .Where(t => t.TenantId == tenantId &&
+                                t.UserId == u.UserId &&
+                                (t.TransactionType == TransactionType.Salary || t.TransactionType == TransactionType.Bonus) &&
+                                (!t.JobCrewId.HasValue ||
+                                 (t.JobCrewAssignment != null &&
+                                  !t.JobCrewAssignment.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog != null &&
+                                  !t.JobCrewAssignment.JobVehicleLog.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog.Job != null &&
+                                  !t.JobCrewAssignment.JobVehicleLog.Job.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)))
                     .Sum(t => (decimal?)t.Amount) ?? 0m,
                 TotalIncentives = _context.AmountTallies
-                    .Where(t => t.TenantId == tenantId && t.UserId == u.UserId)
+                    .Where(t => t.TenantId == tenantId &&
+                                t.UserId == u.UserId &&
+                                (!t.JobCrewId.HasValue ||
+                                 (t.JobCrewAssignment != null &&
+                                  !t.JobCrewAssignment.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog != null &&
+                                  !t.JobCrewAssignment.JobVehicleLog.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog.Job != null &&
+                                  !t.JobCrewAssignment.JobVehicleLog.Job.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)))
                     .Sum(t => t.Incentive ?? 0m),
                 TotalDeductions = _context.AmountTallies
-                    .Where(t => t.TenantId == tenantId && t.UserId == u.UserId && (t.TransactionType == TransactionType.Fine || t.TransactionType == TransactionType.Withdrawal))
+                    .Where(t => t.TenantId == tenantId &&
+                                t.UserId == u.UserId &&
+                                (t.TransactionType == TransactionType.Fine || t.TransactionType == TransactionType.Withdrawal) &&
+                                (!t.JobCrewId.HasValue ||
+                                 (t.JobCrewAssignment != null &&
+                                  !t.JobCrewAssignment.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog != null &&
+                                  !t.JobCrewAssignment.JobVehicleLog.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog.Job != null &&
+                                  !t.JobCrewAssignment.JobVehicleLog.Job.IsDelete &&
+                                  t.JobCrewAssignment.JobVehicleLog.Job.JobStatus != JobStatusType.Cancelled)))
                     .Sum(t => (decimal?)t.Amount) ?? 0m
             });
 

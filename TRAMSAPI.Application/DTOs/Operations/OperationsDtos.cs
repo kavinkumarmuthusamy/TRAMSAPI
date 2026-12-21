@@ -10,6 +10,7 @@ public class RateCardFilterDto : PaginationFilterDto
 {
     public long? VehicleTypeId { get; set; }
     public long? VehicleId { get; set; }
+    public long? ImplementMasterId { get; set; }
     public long? ImplementAssetId { get; set; }
     public long? CustomerId { get; set; }
     public bool? IsActive { get; set; }
@@ -53,6 +54,8 @@ public class RateCardDto
     public string? VehicleTypeName { get; set; }
     public long? VehicleId { get; set; }
     public string? VehicleNumber { get; set; }
+    public long? ImplementMasterId { get; set; }
+    public string? ImplementationName { get; set; }
     public long? ImplementAssetId { get; set; }
     public string? ImplementCode { get; set; }
     public string? ImplementName { get; set; }
@@ -71,14 +74,21 @@ internal static class RateCardTargetValidation
     public static IEnumerable<ValidationResult> Validate(
         long? vehicleTypeId,
         long? vehicleId,
+        long? implementMasterId,
         long? implementAssetId,
         IReadOnlyList<UpsertRateCardItemRequest>? items)
     {
-        if (!vehicleTypeId.HasValue && !vehicleId.HasValue && !implementAssetId.HasValue)
+        if (!vehicleTypeId.HasValue && !vehicleId.HasValue && !implementMasterId.HasValue && !implementAssetId.HasValue)
         {
             yield return new ValidationResult(
-                "Select a Vehicle Type template, a specific Vehicle, or an Implement Asset.",
-                new[] { nameof(CreateRateCardRequest.VehicleTypeId), nameof(CreateRateCardRequest.VehicleId), nameof(CreateRateCardRequest.ImplementAssetId) });
+                "Select a Vehicle Type, Vehicle, Implement Master, or Implement Asset.",
+                new[]
+                {
+                    nameof(CreateRateCardRequest.VehicleTypeId),
+                    nameof(CreateRateCardRequest.VehicleId),
+                    nameof(CreateRateCardRequest.ImplementMasterId),
+                    nameof(CreateRateCardRequest.ImplementAssetId)
+                });
         }
 
         if (vehicleId.HasValue && implementAssetId.HasValue)
@@ -88,11 +98,21 @@ internal static class RateCardTargetValidation
                 new[] { nameof(CreateRateCardRequest.VehicleId), nameof(CreateRateCardRequest.ImplementAssetId) });
         }
 
+        if (implementMasterId.HasValue && (vehicleTypeId.HasValue || vehicleId.HasValue || implementAssetId.HasValue))
+        {
+            yield return new ValidationResult(
+                "A Rate Card targeting an Implement Master cannot also target a Vehicle Type, Vehicle, or Implement Asset.",
+                new[] { nameof(CreateRateCardRequest.ImplementMasterId) });
+        }
+
         if (vehicleTypeId is <= 0)
             yield return new ValidationResult("VehicleTypeId must be greater than 0.", new[] { nameof(CreateRateCardRequest.VehicleTypeId) });
 
         if (vehicleId is <= 0)
             yield return new ValidationResult("VehicleId must be greater than 0.", new[] { nameof(CreateRateCardRequest.VehicleId) });
+
+        if (implementMasterId is <= 0)
+            yield return new ValidationResult("ImplementMasterId must be greater than 0.", new[] { nameof(CreateRateCardRequest.ImplementMasterId) });
 
         if (implementAssetId is <= 0)
             yield return new ValidationResult("ImplementAssetId must be greater than 0.", new[] { nameof(CreateRateCardRequest.ImplementAssetId) });
@@ -118,6 +138,9 @@ public class CreateRateCardRequest : IValidatableObject
     public long? VehicleId { get; set; }
 
     [Range(1, long.MaxValue)]
+    public long? ImplementMasterId { get; set; }
+
+    [Range(1, long.MaxValue)]
     public long? ImplementAssetId { get; set; }
 
     [Range(1, long.MaxValue)]
@@ -135,7 +158,7 @@ public class CreateRateCardRequest : IValidatableObject
     public List<UpsertRateCardItemRequest> Items { get; set; } = new();
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) =>
-        RateCardTargetValidation.Validate(VehicleTypeId, VehicleId, ImplementAssetId, Items);
+        RateCardTargetValidation.Validate(VehicleTypeId, VehicleId, ImplementMasterId, ImplementAssetId, Items);
 }
 
 public class UpdateRateCardRequest : IValidatableObject
@@ -150,6 +173,9 @@ public class UpdateRateCardRequest : IValidatableObject
     public long? VehicleId { get; set; }
 
     [Range(1, long.MaxValue)]
+    public long? ImplementMasterId { get; set; }
+
+    [Range(1, long.MaxValue)]
     public long? ImplementAssetId { get; set; }
 
     [Range(1, long.MaxValue)]
@@ -167,7 +193,7 @@ public class UpdateRateCardRequest : IValidatableObject
     public List<UpsertRateCardItemRequest> Items { get; set; } = new();
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) =>
-        RateCardTargetValidation.Validate(VehicleTypeId, VehicleId, ImplementAssetId, Items);
+        RateCardTargetValidation.Validate(VehicleTypeId, VehicleId, ImplementMasterId, ImplementAssetId, Items);
 }
 
 // ── Jobs, Vehicle Logs, Billing Items & Crew Assignments ──────────────────────
@@ -248,6 +274,32 @@ public class UpsertJobCrewAssignmentRequest
     public decimal? BataAllowance { get; set; }
 }
 
+public class JobWaitingChargeDto
+{
+    public long WaitingId { get; set; }
+    public long TenantId { get; set; }
+    public long JobId { get; set; }
+    public long? JobVehicleLogId { get; set; }
+    public DateTime WaitingStartTime { get; set; }
+    public DateTime WaitingEndTime { get; set; }
+    public decimal Amount { get; set; }
+    public string? Reason { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+public class UpsertJobWaitingChargeRequest
+{
+    public long? WaitingId { get; set; }
+    public DateTime WaitingStartTime { get; set; }
+    public DateTime WaitingEndTime { get; set; }
+
+    [Range(typeof(decimal), "0", "999999999999.99")]
+    public decimal? Amount { get; set; }
+
+    [MaxLength(255)]
+    public string? Reason { get; set; }
+}
+
 public class JobVehicleLogDto
 {
     public long JobVehicleLogId { get; set; }
@@ -268,6 +320,7 @@ public class JobVehicleLogDto
     public decimal LineTotalAmount { get; set; }
     public string? Remarks { get; set; }
     public IReadOnlyList<JobBillingItemDto> BillingItems { get; set; } = Array.Empty<JobBillingItemDto>();
+    public IReadOnlyList<JobWaitingChargeDto> WaitingCharges { get; set; } = Array.Empty<JobWaitingChargeDto>();
     public IReadOnlyList<JobCrewAssignmentDto> CrewAssignments { get; set; } = Array.Empty<JobCrewAssignmentDto>();
     public DateTime CreatedAt { get; set; }
 }
@@ -301,6 +354,8 @@ public class UpsertJobVehicleLogRequest
 
     [Required, MinLength(1)]
     public List<UpsertJobBillingItemRequest> BillingItems { get; set; } = new();
+
+    public List<UpsertJobWaitingChargeRequest> WaitingCharges { get; set; } = new();
 
     public List<UpsertJobCrewAssignmentRequest> CrewAssignments { get; set; } = new();
 }

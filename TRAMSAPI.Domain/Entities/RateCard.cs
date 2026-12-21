@@ -9,6 +9,7 @@ public class RateCard : ISoftDeletable
     public string RateCardName { get; set; } = string.Empty;
     public long? VehicleTypeId { get; set; }
     public long? VehicleId { get; set; }
+    public long? ImplementMasterId { get; set; }
     public long? ImplementAssetId { get; set; }
     public long? CustomerId { get; set; }
     public decimal? WaitingChargePerHour { get; set; }
@@ -23,6 +24,7 @@ public class RateCard : ISoftDeletable
     // Navigation properties
     public virtual VehicleType? VehicleType { get; set; }
     public virtual Vehicle? Vehicle { get; set; }
+    public virtual ImplementationMaster? ImplementMaster { get; set; }
     public virtual ImplementAsset? ImplementAsset { get; set; }
     public virtual ICollection<RateCardItem> Items { get; set; } = new List<RateCardItem>();
 }

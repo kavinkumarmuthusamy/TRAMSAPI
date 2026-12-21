@@ -16,6 +16,7 @@ public interface IExpenseRepository
         long expenseCategoryId,
         bool isForVehicle,
         long? vehicleId,
+        long? implementAssetId,
         long? vehicleMaintenanceRecordId,
         long? currentCategoryId);
     Task<Expense> AddAsync(Expense expense);

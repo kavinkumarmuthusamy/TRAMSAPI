@@ -9,6 +9,9 @@ public class ExpenseDto
     public bool IsForVehicle { get; set; }
     public long? VehicleId { get; set; }
     public string? VehicleNumber { get; set; }
+    public long? ImplementAssetId { get; set; }
+    public string? ImplementCode { get; set; }
+    public string? ImplementName { get; set; }
     public long? VehicleMaintenanceRecordId { get; set; }
     public DateOnly ExpenseDate { get; set; }
     public string Title { get; set; } = string.Empty;

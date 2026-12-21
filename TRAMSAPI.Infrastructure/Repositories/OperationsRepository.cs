@@ -33,6 +33,9 @@ public class OperationsRepository : IOperationsRepository
         if (filter.VehicleId.HasValue)
             query = query.Where(r => r.VehicleId == filter.VehicleId.Value);
 
+        if (filter.ImplementMasterId.HasValue)
+            query = query.Where(r => r.ImplementMasterId == filter.ImplementMasterId.Value);
+
         if (filter.ImplementAssetId.HasValue)
             query = query.Where(r => r.ImplementAssetId == filter.ImplementAssetId.Value);
 
@@ -49,6 +52,7 @@ public class OperationsRepository : IOperationsRepository
                 (r.Description != null && r.Description.ToLower().Contains(s)) ||
                 (r.VehicleType != null && r.VehicleType.TypeName.ToLower().Contains(s)) ||
                 (r.Vehicle != null && r.Vehicle.VehicleNumber.ToLower().Contains(s)) ||
+                (r.ImplementMaster != null && r.ImplementMaster.ImplementationName.ToLower().Contains(s)) ||
                 (r.ImplementAsset != null && (r.ImplementAsset.ImplementCode.ToLower().Contains(s) ||
                                               (r.ImplementAsset.Name != null && r.ImplementAsset.Name.ToLower().Contains(s)))));
         }
@@ -65,6 +69,7 @@ public class OperationsRepository : IOperationsRepository
                 RateCardName = r.RateCardName,
                 VehicleTypeId = r.VehicleTypeId,
                 VehicleId = r.VehicleId,
+                ImplementMasterId = r.ImplementMasterId,
                 ImplementAssetId = r.ImplementAssetId,
                 CustomerId = r.CustomerId,
                 WaitingChargePerHour = r.WaitingChargePerHour,
@@ -74,6 +79,11 @@ public class OperationsRepository : IOperationsRepository
                 UpdatedAt = r.UpdatedAt,
                 VehicleType = r.VehicleType == null ? null : new VehicleType { VehicleTypeId = r.VehicleType.VehicleTypeId, TypeName = r.VehicleType.TypeName },
                 Vehicle = r.Vehicle == null ? null : new Vehicle { VehicleId = r.Vehicle.VehicleId, VehicleNumber = r.Vehicle.VehicleNumber },
+                ImplementMaster = r.ImplementMaster == null ? null : new ImplementationMaster
+                {
+                    ImplementationMasterId = r.ImplementMaster.ImplementationMasterId,
+                    ImplementationName = r.ImplementMaster.ImplementationName
+                },
                 ImplementAsset = r.ImplementAsset == null ? null : new ImplementAsset
                 {
                     ImplementAssetId = r.ImplementAsset.ImplementAssetId,
@@ -109,6 +119,7 @@ public class OperationsRepository : IOperationsRepository
         return query
             .Include(r => r.VehicleType)
             .Include(r => r.Vehicle)
+            .Include(r => r.ImplementMaster)
             .Include(r => r.ImplementAsset)
             .Include(r => r.Items)
             .FirstOrDefaultAsync(r => r.TenantId == tenantId && r.RateCardId == id, ct);
@@ -329,6 +340,22 @@ public class OperationsRepository : IOperationsRepository
                         Description = b.Description
                     })
                     .ToList(),
+                WaitingCharges = l.AdditionalJobs
+                    .OrderBy(w => w.WaitingStartTime)
+                    .ThenBy(w => w.WaitingId)
+                    .Select(w => new JobWaitingChargeDto
+                    {
+                        WaitingId = w.WaitingId,
+                        TenantId = w.TenantId,
+                        JobId = w.JobId,
+                        JobVehicleLogId = w.JobVehicleLogId,
+                        WaitingStartTime = w.WaitingStartTime,
+                        WaitingEndTime = w.WaitingEndTime,
+                        Amount = w.Amount,
+                        Reason = w.Reason,
+                        CreatedAt = w.CreatedAt
+                    })
+                    .ToList(),
                 CrewAssignments = l.CrewAssignments
                     .OrderBy(c => c.CrewRoleType)
                     .ThenBy(c => c.JobCrewId)
@@ -406,6 +433,8 @@ public class OperationsRepository : IOperationsRepository
                 .ThenInclude(l => l.BillingItems)
             .Include(j => j.VehicleLogs)
                 .ThenInclude(l => l.CrewAssignments)
+            .Include(j => j.VehicleLogs)
+                .ThenInclude(l => l.AdditionalJobs)
             .Include(j => j.AdditionalJobs)
             .FirstOrDefaultAsync(j => j.TenantId == tenantId && j.JobId == id, ct);
     }
@@ -504,6 +533,30 @@ public class OperationsRepository : IOperationsRepository
             await query.AnyAsync(l => l.ImplementAssetId == implementAssetId.Value, ct);
 
         return (false, implementConflict);
+    }
+
+    public Task<string?> GetScheduledVehicleConflictJobKeyAsync(
+        long tenantId,
+        long vehicleId,
+        DateOnly workDate,
+        long? excludeJobId = null,
+        CancellationToken ct = default)
+    {
+        var query = _context.JobVehicleLogs
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId &&
+                        l.VehicleId == vehicleId &&
+                        l.WorkDate == workDate &&
+                        l.Job != null &&
+                        (l.Job.JobStatus == JobStatusType.Scheduled || l.Job.JobStatus == JobStatusType.In_Progress));
+
+        if (excludeJobId.HasValue)
+            query = query.Where(l => l.JobId != excludeJobId.Value);
+
+        return query
+            .OrderByDescending(l => l.JobId)
+            .Select(l => l.Job!.JobKey)
+            .FirstOrDefaultAsync(ct);
     }
 
     public async Task SyncAssetAssignedStatusesAsync(
@@ -695,6 +748,36 @@ public class OperationsRepository : IOperationsRepository
                                 oldCrew.IsDelete = true;
                             }
                         }
+
+                        // Diff AdditionalJobs (Waiting Charges)
+                        var existingWaitingById = existingLog.AdditionalJobs
+                            .Where(w => w.WaitingId > 0)
+                            .ToDictionary(w => w.WaitingId);
+                        var keptWaitingIds = new HashSet<long>();
+
+                        foreach (var incomingWaiting in incomingLog.AdditionalJobs)
+                        {
+                            if (incomingWaiting.WaitingId > 0 && existingWaitingById.TryGetValue(incomingWaiting.WaitingId, out var existingWaiting))
+                            {
+                                keptWaitingIds.Add(existingWaiting.WaitingId);
+                                existingWaiting.WaitingStartTime = incomingWaiting.WaitingStartTime;
+                                existingWaiting.WaitingEndTime = incomingWaiting.WaitingEndTime;
+                                existingWaiting.Amount = incomingWaiting.Amount;
+                                existingWaiting.Reason = incomingWaiting.Reason;
+                            }
+                            else
+                            {
+                                incomingWaiting.WaitingId = 0;
+                                incomingWaiting.JobId = entity.JobId;
+                                incomingWaiting.JobVehicleLogId = existingLog.JobVehicleLogId;
+                                existingLog.AdditionalJobs.Add(incomingWaiting);
+                            }
+                        }
+
+                        foreach (var oldWaiting in existingLog.AdditionalJobs.Where(w => w.WaitingId > 0 && !keptWaitingIds.Contains(w.WaitingId)))
+                        {
+                            oldWaiting.IsDelete = true;
+                        }
                     }
                     else
                     {
@@ -702,6 +785,11 @@ public class OperationsRepository : IOperationsRepository
                         incomingLog.JobId = entity.JobId;
                         foreach (var bi in incomingLog.BillingItems) bi.JobBillingItemId = 0;
                         foreach (var ca in incomingLog.CrewAssignments) ca.JobCrewId = 0;
+                        foreach (var wa in incomingLog.AdditionalJobs)
+                        {
+                            wa.WaitingId = 0;
+                            wa.JobId = entity.JobId;
+                        }
                         entity.VehicleLogs.Add(incomingLog);
                     }
                 }
@@ -711,6 +799,7 @@ public class OperationsRepository : IOperationsRepository
                     oldLog.IsDelete = true;
                     foreach (var bi in oldLog.BillingItems) bi.IsDelete = true;
                     foreach (var ca in oldLog.CrewAssignments) ca.IsDelete = true;
+                    foreach (var wa in oldLog.AdditionalJobs) wa.IsDelete = true;
                 }
 
                 await _context.SaveChangesAsync(token);
@@ -774,7 +863,11 @@ public class OperationsRepository : IOperationsRepository
             .Include(a => a.Job)
             .Include(a => a.JobVehicleLog)
                 .ThenInclude(l => l!.Vehicle)
-            .Where(a => a.TenantId == tenantId);
+            .Where(a => a.TenantId == tenantId &&
+                        a.Job != null &&
+                        !a.Job.IsDelete &&
+                        a.Job.JobStatus != JobStatusType.Cancelled &&
+                        (!a.JobVehicleLogId.HasValue || (a.JobVehicleLog != null && !a.JobVehicleLog.IsDelete)));
 
         if (jobId.HasValue)
             query = query.Where(a => a.JobId == jobId.Value);
@@ -818,7 +911,11 @@ public class OperationsRepository : IOperationsRepository
             .Include(a => a.Job)
             .Include(a => a.JobVehicleLog)
                 .ThenInclude(l => l!.Vehicle)
-            .FirstOrDefaultAsync(a => a.TenantId == tenantId && a.WaitingId == id, ct);
+            .FirstOrDefaultAsync(a =>
+                a.TenantId == tenantId &&
+                a.WaitingId == id &&
+                a.Job != null &&
+                !a.Job.IsDelete, ct);
 
     public async Task<AdditionalJob> AddAdditionalJobAsync(AdditionalJob entity, CancellationToken ct = default)
     {
@@ -842,7 +939,10 @@ public class OperationsRepository : IOperationsRepository
         var query = _context.JobPayments
             .AsNoTracking()
             .Include(p => p.Job)
-            .Where(p => p.TenantId == tenantId);
+            .Where(p => p.TenantId == tenantId &&
+                        p.Job != null &&
+                        !p.Job.IsDelete &&
+                        p.Job.JobStatus != JobStatusType.Cancelled);
 
         if (filter.JobId.HasValue)
             query = query.Where(p => p.JobId == filter.JobId.Value);
@@ -888,7 +988,11 @@ public class OperationsRepository : IOperationsRepository
     public Task<JobPayment?> GetJobPaymentByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         _context.JobPayments
             .Include(p => p.Job)
-            .FirstOrDefaultAsync(p => p.TenantId == tenantId && p.JobPaymentId == id, ct);
+            .FirstOrDefaultAsync(p =>
+                p.TenantId == tenantId &&
+                p.JobPaymentId == id &&
+                p.Job != null &&
+                !p.Job.IsDelete, ct);
 
     public async Task<JobPayment> AddJobPaymentAsync(JobPayment entity, CancellationToken ct = default)
     {
@@ -1091,6 +1195,7 @@ public class OperationsRepository : IOperationsRepository
         long vehicleId,
         long vehicleTypeId,
         long? implementAssetId,
+        long? implementMasterId = null,
         long? customerId = null,
         CancellationToken ct = default)
     {
@@ -1098,20 +1203,52 @@ public class OperationsRepository : IOperationsRepository
             .AsNoTracking()
             .Include(r => r.VehicleType)
             .Include(r => r.Vehicle)
+            .Include(r => r.ImplementMaster)
             .Include(r => r.ImplementAsset)
             .Include(r => r.Items)
             .Where(r => r.TenantId == tenantId &&
                         r.IsActive &&
                         (!customerId.HasValue ? r.CustomerId == null : (!r.CustomerId.HasValue || r.CustomerId == customerId.Value)) &&
                         ((implementAssetId.HasValue && r.ImplementAssetId == implementAssetId.Value) ||
-                         (r.VehicleId == vehicleId && (!implementAssetId.HasValue || r.ImplementAssetId == null)) ||
-                         (r.VehicleTypeId == vehicleTypeId && r.VehicleId == null && r.ImplementAssetId == null)))
+                         (implementMasterId.HasValue && r.ImplementMasterId == implementMasterId.Value && r.ImplementAssetId == null) ||
+                         (r.VehicleId == vehicleId && r.ImplementAssetId == null && r.ImplementMasterId == null) ||
+                         (r.VehicleTypeId == vehicleTypeId && r.VehicleId == null && r.ImplementAssetId == null && r.ImplementMasterId == null)))
             .ToListAsync(ct);
 
+        if (implementAssetId.HasValue)
+        {
+            var implementAssetCards = cards
+                .Where(r => r.ImplementAssetId == implementAssetId.Value)
+                .ToList();
+
+            if (implementAssetCards.Count > 0)
+            {
+                return implementAssetCards
+                    .OrderByDescending(r => customerId.HasValue && r.CustomerId == customerId.Value ? 1 : 0)
+                    .ThenByDescending(r => r.CreatedAt)
+                    .ToList();
+            }
+
+            if (implementMasterId.HasValue)
+            {
+                var implementMasterCards = cards
+                    .Where(r => r.ImplementMasterId == implementMasterId.Value && r.ImplementAssetId == null)
+                    .ToList();
+
+                if (implementMasterCards.Count > 0)
+                {
+                    return implementMasterCards
+                        .OrderByDescending(r => customerId.HasValue && r.CustomerId == customerId.Value ? 1 : 0)
+                        .ThenByDescending(r => r.CreatedAt)
+                        .ToList();
+                }
+            }
+        }
+
         return cards
-            .OrderByDescending(r => customerId.HasValue && r.CustomerId == customerId.Value ? 4 : 0)
-            .ThenByDescending(r => r.ImplementAssetId.HasValue && implementAssetId.HasValue && r.ImplementAssetId == implementAssetId ? 3 : 0)
-            .ThenByDescending(r => r.VehicleId == vehicleId ? 2 : 0)
+            .Where(r => r.ImplementAssetId == null && r.ImplementMasterId == null)
+            .OrderByDescending(r => customerId.HasValue && r.CustomerId == customerId.Value ? 1 : 0)
+            .ThenByDescending(r => r.VehicleId == vehicleId ? 2 : 1)
             .ThenByDescending(r => r.CreatedAt)
             .ToList();
     }
@@ -1134,7 +1271,11 @@ public class OperationsRepository : IOperationsRepository
     {
         var query = _context.JobVehicleLogs
             .AsNoTracking()
-            .Where(l => l.TenantId == tenantId && l.EndReading.HasValue);
+            .Where(l => l.TenantId == tenantId &&
+                        l.EndReading.HasValue &&
+                        l.Job != null &&
+                        !l.Job.IsDelete &&
+                        l.Job.JobStatus != JobStatusType.Cancelled);
 
         query = implementAssetId.HasValue
             ? query.Where(l => l.ImplementAssetId == implementAssetId.Value)
@@ -1202,10 +1343,16 @@ public class OperationsRepository : IOperationsRepository
     }
 
     public Task<bool> VehicleTypeExistsAsync(long tenantId, long vehicleTypeId, CancellationToken ct = default) =>
-        _context.VehicleTypes.AnyAsync(t => (t.TenantId == tenantId || t.TenantId == 0) && t.VehicleTypeId == vehicleTypeId, ct);
+        _context.VehicleTypes.AnyAsync(t =>
+            (t.TenantId == tenantId || t.TenantId == 0) &&
+            t.VehicleTypeId == vehicleTypeId &&
+            t.Status != VehicleMasterStatus.Deleted, ct);
 
     public Task<bool> VehicleExistsAsync(long tenantId, long vehicleId, CancellationToken ct = default) =>
         _context.Vehicles.AnyAsync(v => v.TenantId == tenantId && v.VehicleId == vehicleId, ct);
+
+    public Task<bool> ImplementMasterExistsAsync(long tenantId, long implementMasterId, CancellationToken ct = default) =>
+        _context.ImplementationMasters.AnyAsync(m => (m.TenantId == tenantId || m.TenantId == 0) && m.ImplementationMasterId == implementMasterId, ct);
 
     public Task<bool> ImplementAssetExistsAsync(long tenantId, long implementAssetId, CancellationToken ct = default) =>
         _context.ImplementAssets.AnyAsync(i => i.TenantId == tenantId && i.ImplementAssetId == implementAssetId, ct);

@@ -9,6 +9,7 @@ public class Expense : ISoftDeletable
     public long ExpenseCategoryId { get; set; }
     public bool IsForVehicle { get; set; } = true;
     public long? VehicleId { get; set; }
+    public long? ImplementAssetId { get; set; }
     public long? VehicleMaintenanceRecordId { get; set; }
     public DateOnly ExpenseDate { get; set; }
     public string Title { get; set; } = string.Empty;
@@ -24,5 +25,6 @@ public class Expense : ISoftDeletable
     // Navigation properties
     public virtual ExpenseCategory? ExpenseCategory { get; set; }
     public virtual Vehicle? Vehicle { get; set; }
+    public virtual ImplementAsset? ImplementAsset { get; set; }
     public virtual VehicleMaintenanceRecord? VehicleMaintenanceRecord { get; set; }
 }

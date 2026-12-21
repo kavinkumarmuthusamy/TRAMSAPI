@@ -1051,47 +1051,47 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
-                            MenuId = 28L,
-                            RoleId = 2L,
-                            TenantId = 1L
-                        },
-                        new
-                        {
-                            AccessPermissionId = 89L,
-                            ActionId = 4L,
-                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            IsActive = true,
-                            IsDelete = false,
-                            MenuId = 28L,
-                            RoleId = 2L,
-                            TenantId = 1L
-                        },
-                        new
-                        {
-                            AccessPermissionId = 90L,
-                            ActionId = 1L,
-                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            IsActive = true,
-                            IsDelete = false,
                             MenuId = 29L,
                             RoleId = 2L,
                             TenantId = 1L
                         },
                         new
                         {
-                            AccessPermissionId = 91L,
+                            AccessPermissionId = 89L,
                             ActionId = 1L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
-                            MenuId = 30L,
+                            MenuId = 31L,
+                            RoleId = 2L,
+                            TenantId = 1L
+                        },
+                        new
+                        {
+                            AccessPermissionId = 90L,
+                            ActionId = 2L,
+                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            IsDelete = false,
+                            MenuId = 31L,
+                            RoleId = 2L,
+                            TenantId = 1L
+                        },
+                        new
+                        {
+                            AccessPermissionId = 91L,
+                            ActionId = 3L,
+                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            IsDelete = false,
+                            MenuId = 31L,
                             RoleId = 2L,
                             TenantId = 1L
                         },
                         new
                         {
                             AccessPermissionId = 92L,
-                            ActionId = 1L,
+                            ActionId = 4L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
@@ -1102,40 +1102,40 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         new
                         {
                             AccessPermissionId = 93L,
-                            ActionId = 2L,
+                            ActionId = 1L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
-                            MenuId = 31L,
+                            MenuId = 32L,
                             RoleId = 2L,
                             TenantId = 1L
                         },
                         new
                         {
                             AccessPermissionId = 94L,
-                            ActionId = 3L,
+                            ActionId = 2L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
-                            MenuId = 31L,
+                            MenuId = 32L,
                             RoleId = 2L,
                             TenantId = 1L
                         },
                         new
                         {
                             AccessPermissionId = 95L,
-                            ActionId = 4L,
+                            ActionId = 3L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
-                            MenuId = 31L,
+                            MenuId = 32L,
                             RoleId = 2L,
                             TenantId = 1L
                         },
                         new
                         {
                             AccessPermissionId = 96L,
-                            ActionId = 1L,
+                            ActionId = 4L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
                             IsDelete = false,
@@ -1146,39 +1146,6 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         new
                         {
                             AccessPermissionId = 97L,
-                            ActionId = 2L,
-                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            IsActive = true,
-                            IsDelete = false,
-                            MenuId = 32L,
-                            RoleId = 2L,
-                            TenantId = 1L
-                        },
-                        new
-                        {
-                            AccessPermissionId = 98L,
-                            ActionId = 3L,
-                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            IsActive = true,
-                            IsDelete = false,
-                            MenuId = 32L,
-                            RoleId = 2L,
-                            TenantId = 1L
-                        },
-                        new
-                        {
-                            AccessPermissionId = 99L,
-                            ActionId = 4L,
-                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            IsActive = true,
-                            IsDelete = false,
-                            MenuId = 32L,
-                            RoleId = 2L,
-                            TenantId = 1L
-                        },
-                        new
-                        {
-                            AccessPermissionId = 100L,
                             ActionId = 1L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
@@ -1189,7 +1156,7 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         },
                         new
                         {
-                            AccessPermissionId = 101L,
+                            AccessPermissionId = 98L,
                             ActionId = 2L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
@@ -1200,7 +1167,7 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         },
                         new
                         {
-                            AccessPermissionId = 102L,
+                            AccessPermissionId = 99L,
                             ActionId = 3L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
@@ -1211,7 +1178,7 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         },
                         new
                         {
-                            AccessPermissionId = 103L,
+                            AccessPermissionId = 100L,
                             ActionId = 4L,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             IsActive = true,
@@ -1721,6 +1688,10 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("expense_date");
 
+                    b.Property<long?>("ImplementAssetId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("implement_asset_id");
+
                     b.Property<bool>("IsDelete")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1765,6 +1736,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                     b.HasKey("ExpenseId");
 
                     b.HasIndex("ExpenseCategoryId");
+
+                    b.HasIndex("ImplementAssetId");
 
                     b.HasIndex("VehicleId");
 
@@ -3937,7 +3910,7 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                             DisplayOrder = 2,
                             IsActive = true,
                             IsDelete = false,
-                            IsSystemMenu = false,
+                            IsSystemMenu = true,
                             MenuKey = "client_error_cache",
                             MenuName = "UI Error Cache",
                             ParentMenuId = 12L
@@ -3961,7 +3934,7 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                             DisplayOrder = 4,
                             IsActive = true,
                             IsDelete = false,
-                            IsSystemMenu = false,
+                            IsSystemMenu = true,
                             MenuKey = "table_catalog",
                             MenuName = "Table Catalog",
                             ParentMenuId = 12L
@@ -4081,6 +4054,10 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("implement_asset_id");
 
+                    b.Property<long?>("ImplementMasterId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("implement_master_id");
+
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -4126,6 +4103,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                     b.HasKey("RateCardId");
 
                     b.HasIndex("ImplementAssetId");
+
+                    b.HasIndex("ImplementMasterId");
 
                     b.HasIndex("VehicleId");
 
@@ -5443,6 +5422,11 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("TRAMSAPI.Domain.Entities.ImplementAsset", "ImplementAsset")
+                        .WithMany()
+                        .HasForeignKey("ImplementAssetId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TRAMSAPI.Domain.Entities.Vehicle", "Vehicle")
                         .WithMany("Expenses")
                         .HasForeignKey("VehicleId")
@@ -5454,6 +5438,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("ExpenseCategory");
+
+                    b.Navigation("ImplementAsset");
 
                     b.Navigation("Vehicle");
 
@@ -5577,6 +5563,11 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ImplementAssetId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("TRAMSAPI.Domain.Entities.ImplementationMaster", "ImplementMaster")
+                        .WithMany()
+                        .HasForeignKey("ImplementMasterId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TRAMSAPI.Domain.Entities.Vehicle", "Vehicle")
                         .WithMany("RateCards")
                         .HasForeignKey("VehicleId")
@@ -5588,6 +5579,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("ImplementAsset");
+
+                    b.Navigation("ImplementMaster");
 
                     b.Navigation("Vehicle");
 

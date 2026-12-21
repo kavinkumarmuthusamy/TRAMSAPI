@@ -40,6 +40,7 @@ public class ExpenseRepository : IExpenseRepository
                     ExpenseCategoryId = e.ExpenseCategoryId,
                     IsForVehicle = e.IsForVehicle,
                     VehicleId = e.VehicleId,
+                    ImplementAssetId = e.ImplementAssetId,
                     VehicleMaintenanceRecordId = e.VehicleMaintenanceRecordId,
                     ExpenseDate = e.ExpenseDate,
                     Title = e.Title,
@@ -55,7 +56,10 @@ public class ExpenseRepository : IExpenseRepository
                         : new ExpenseCategory { ExpenseCategoryId = e.ExpenseCategory.ExpenseCategoryId, CategoryName = e.ExpenseCategory.CategoryName },
                     Vehicle = e.Vehicle == null
                         ? null
-                        : new Vehicle { VehicleId = e.Vehicle.VehicleId, VehicleNumber = e.Vehicle.VehicleNumber }
+                        : new Vehicle { VehicleId = e.Vehicle.VehicleId, VehicleNumber = e.Vehicle.VehicleNumber },
+                    ImplementAsset = e.ImplementAsset == null
+                        ? null
+                        : new ImplementAsset { ImplementAssetId = e.ImplementAsset.ImplementAssetId, ImplementCode = e.ImplementAsset.ImplementCode, Name = e.ImplementAsset.Name }
                 });
 
             return await PagedQueryHelper.ExecutePagedAsync(query, pagedQuery, pageNumber);
@@ -66,6 +70,7 @@ public class ExpenseRepository : IExpenseRepository
             () => _context.Expenses
                 .Include(e => e.ExpenseCategory)
                 .Include(e => e.Vehicle)
+                .Include(e => e.ImplementAsset)
                 .FirstOrDefaultAsync(e => e.TenantId == tenantId && e.ExpenseId == expenseId),
             nameof(GetByIdAsync),
             tenantId);
@@ -127,6 +132,7 @@ public class ExpenseRepository : IExpenseRepository
         long expenseCategoryId,
         bool isForVehicle,
         long? vehicleId,
+        long? implementAssetId,
         long? vehicleMaintenanceRecordId,
         long? currentCategoryId) =>
         ExecuteAsync<string?>(async () =>
@@ -139,6 +145,9 @@ public class ExpenseRepository : IExpenseRepository
                     CategoryActive = c.IsActive,
                     VehicleExists = vehicleId.HasValue
                         ? _context.Vehicles.Any(v => v.TenantId == tenantId && v.VehicleId == vehicleId.Value)
+                        : true,
+                    ImplementExists = implementAssetId.HasValue
+                        ? _context.ImplementAssets.Any(a => a.TenantId == tenantId && a.ImplementAssetId == implementAssetId.Value)
                         : true,
                     MaintVehicleId = vehicleMaintenanceRecordId.HasValue
                         ? _context.VehicleMaintenanceRecords
@@ -155,11 +164,20 @@ public class ExpenseRepository : IExpenseRepository
             if (!check.CategoryActive && expenseCategoryId != currentCategoryId)
                 return "Selected expense category is inactive.";
 
+            if (vehicleId.HasValue && implementAssetId.HasValue)
+                return "An expense cannot be linked to both a Vehicle and an Implement Asset simultaneously.";
+
             if (!isForVehicle && (vehicleId.HasValue || vehicleMaintenanceRecordId.HasValue))
                 return "VehicleId and VehicleMaintenanceRecordId can only be set when IsForVehicle is true.";
 
+            if (isForVehicle && implementAssetId.HasValue)
+                return "ImplementAssetId cannot be set when IsForVehicle is true.";
+
             if (vehicleId.HasValue && !check.VehicleExists)
                 return "Invalid vehicle.";
+
+            if (implementAssetId.HasValue && !check.ImplementExists)
+                return "Invalid implement asset.";
 
             if (vehicleMaintenanceRecordId.HasValue)
             {
@@ -216,6 +234,11 @@ public class ExpenseRepository : IExpenseRepository
             query = query.Where(e => e.VehicleId == filter.VehicleId.Value);
         }
 
+        if (filter.ImplementAssetId.HasValue)
+        {
+            query = query.Where(e => e.ImplementAssetId == filter.ImplementAssetId.Value);
+        }
+
         if (filter.VehicleMaintenanceRecordId.HasValue)
         {
             query = query.Where(e => e.VehicleMaintenanceRecordId == filter.VehicleMaintenanceRecordId.Value);
@@ -249,7 +272,10 @@ public class ExpenseRepository : IExpenseRepository
                 e.Title.ToLower().Contains(search) ||
                 (e.VendorName != null && e.VendorName.ToLower().Contains(search)) ||
                 (e.BillNumber != null && e.BillNumber.ToLower().Contains(search)) ||
-                (e.Description != null && e.Description.ToLower().Contains(search)));
+                (e.Description != null && e.Description.ToLower().Contains(search)) ||
+                (e.Vehicle != null && e.Vehicle.VehicleNumber.ToLower().Contains(search)) ||
+                (e.ImplementAsset != null && (e.ImplementAsset.ImplementCode.ToLower().Contains(search) ||
+                                              (e.ImplementAsset.Name != null && e.ImplementAsset.Name.ToLower().Contains(search)))));
         }
 
         return query;

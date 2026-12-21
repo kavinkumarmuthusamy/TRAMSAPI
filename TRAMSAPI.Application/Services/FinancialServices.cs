@@ -172,8 +172,10 @@ public class AmountTallyService : BaseService, IAmountTallyService
             if (request.JobCrewId.HasValue)
             {
                 var crew = await _repo.GetCrewAssignmentByIdAsync(tenantId, request.JobCrewId.Value, ct);
-                if (crew == null)
+                if (crew == null || crew.JobVehicleLog == null || crew.JobVehicleLog.IsDelete || crew.JobVehicleLog.Job == null || crew.JobVehicleLog.Job.IsDelete)
                     return ServiceResult<AmountTallyDto>.NotFound($"Crew assignment {request.JobCrewId.Value} not found.");
+                if (crew.JobVehicleLog.Job.JobStatus == JobStatusType.Cancelled)
+                    return ServiceResult<AmountTallyDto>.Conflict("Cannot settle crew wage assignment for a cancelled job.");
                 if (crew.UserId != request.UserId)
                     return ServiceResult<AmountTallyDto>.BadRequest("Selected crew assignment belongs to a different staff user.");
                 if (crew.IsSettled)
