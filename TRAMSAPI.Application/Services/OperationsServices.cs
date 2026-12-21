@@ -565,6 +565,7 @@ public class JobService : BaseService, IJobService
         var implementIds = logRequests.Where(l => l.ImplementAssetId.HasValue).Select(l => l.ImplementAssetId!.Value).Distinct().ToList();
         var rateCardIds = logRequests.Where(l => l.RateCardId.HasValue).Select(l => l.RateCardId!.Value).Distinct().ToList();
         var crewUserIds = logRequests.SelectMany(l => l.CrewAssignments).Select(c => c.UserId).Distinct().ToList();
+        var crewRoleIds = logRequests.SelectMany(l => l.CrewAssignments).Select(c => c.RoleId).Distinct().ToList();
 
         foreach (var vId in vehicleIds) touchedVehicles.Add(vId);
         foreach (var iId in implementIds) touchedImplements.Add(iId);
@@ -578,6 +579,9 @@ public class JobService : BaseService, IJobService
             : new Dictionary<long, RateCard>();
         var activeUsers = crewUserIds.Count > 0
             ? await _repo.GetActiveUserIdsAsync(tenantId, crewUserIds, ct)
+            : new HashSet<long>();
+        var validCrewRoles = crewRoleIds.Count > 0
+            ? await _repo.GetValidCrewRoleIdsAsync(tenantId, crewRoleIds, ct)
             : new HashSet<long>();
         var salaryConfigs = crewUserIds.Count > 0
             ? await _repo.GetActiveSalaryConfigsForCrewResolutionAsync(tenantId, crewUserIds, ct)
@@ -817,7 +821,7 @@ public class JobService : BaseService, IJobService
 
             var existingCrewById = matchedExistingLog?.CrewAssignments.ToDictionary(c => c.JobCrewId) ?? new Dictionary<long, JobCrewAssignment>();
             var seenCrewIds = new HashSet<long>();
-            var seenCrewRoleKeys = new HashSet<(long UserId, CrewRoleType Role)>();
+            var seenCrewRoleKeys = new HashSet<(long UserId, long RoleId)>();
 
             var crewEntities = new List<JobCrewAssignment>(logReq.CrewAssignments.Count);
             foreach (var c in logReq.CrewAssignments)
@@ -830,8 +834,8 @@ public class JobService : BaseService, IJobService
                         return (ServiceResult<JobDto>.BadRequest($"Vehicle log #{logNum}: Duplicate JobCrewId {c.JobCrewId.Value}."), null, maxKm, touchedVehicles, touchedImplements);
                 }
 
-                if (!seenCrewRoleKeys.Add((c.UserId, c.CrewRoleType)))
-                    return (ServiceResult<JobDto>.BadRequest($"Vehicle log #{logNum}: Duplicate crew assignment for user {c.UserId} as {c.CrewRoleType}."), null, maxKm, touchedVehicles, touchedImplements);
+                if (!seenCrewRoleKeys.Add((c.UserId, c.RoleId)))
+                    return (ServiceResult<JobDto>.BadRequest($"Vehicle log #{logNum}: Duplicate crew assignment for user {c.UserId} with role {c.RoleId}."), null, maxKm, touchedVehicles, touchedImplements);
 
                 if (!activeUsers.Contains(c.UserId))
                     return (ServiceResult<JobDto>.NotFound($"Crew user {c.UserId} not found or inactive (log #{logNum})."), null, maxKm, touchedVehicles, touchedImplements);
@@ -840,10 +844,14 @@ public class JobService : BaseService, IJobService
                 if (c.JobCrewId.HasValue)
                     existingCrewById.TryGetValue(c.JobCrewId.Value, out existingCrew);
 
+                var keepingSettledCrewRole = existingCrew is { IsSettled: true } && existingCrew.RoleId == c.RoleId;
+                if (!keepingSettledCrewRole && !validCrewRoles.Contains(c.RoleId))
+                    return (ServiceResult<JobDto>.NotFound($"Crew role {c.RoleId} not found or inactive (log #{logNum})."), null, maxKm, touchedVehicles, touchedImplements);
+
                 var resolved = SalaryRuleResolver.Resolve(
                     salaryConfigs,
                     c.UserId,
-                    c.CrewRoleType,
+                    c.RoleId,
                     vehicle.VehicleId,
                     vehicle.VehicleTypeId,
                     logReq.ImplementAssetId,
@@ -870,7 +878,7 @@ public class JobService : BaseService, IJobService
                 if (existingCrew is { IsSettled: true })
                 {
                     if (existingCrew.UserId != c.UserId ||
-                        existingCrew.CrewRoleType != c.CrewRoleType ||
+                        existingCrew.RoleId != c.RoleId ||
                         (c.EarnedAmount.HasValue && earnedAmount != existingCrew.EarnedAmount) ||
                         (c.BataAllowance.HasValue && bataAllowance != (existingCrew.BataAllowance ?? 0m)))
                     {
@@ -883,7 +891,7 @@ public class JobService : BaseService, IJobService
                     JobCrewId = c.JobCrewId ?? 0,
                     TenantId = tenantId,
                     UserId = c.UserId,
-                    CrewRoleType = c.CrewRoleType,
+                    RoleId = c.RoleId,
                     SalaryConfigId = existingCrew?.IsSettled == true ? existingCrew.SalaryConfigId : salaryConfigId,
                     EarnedAmount = existingCrew?.IsSettled == true ? existingCrew.EarnedAmount : earnedAmount,
                     BataAllowance = existingCrew?.IsSettled == true ? existingCrew.BataAllowance : bataAllowance,

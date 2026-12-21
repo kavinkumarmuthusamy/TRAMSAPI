@@ -247,8 +247,8 @@ public class JobCrewAssignmentDto
     public long JobVehicleLogId { get; set; }
     public long UserId { get; set; }
     public string? UserName { get; set; }
-    public CrewRoleType CrewRoleType { get; set; }
-    public string CrewRoleTypeLabel => CrewRoleType.ToString();
+    public long RoleId { get; set; }
+    public string? RoleName { get; set; }
     public long? SalaryConfigId { get; set; }
     public decimal EarnedAmount { get; set; }
     public decimal? BataAllowance { get; set; }
@@ -263,7 +263,8 @@ public class UpsertJobCrewAssignmentRequest
     [Range(1, long.MaxValue)]
     public long UserId { get; set; }
 
-    public CrewRoleType CrewRoleType { get; set; } = CrewRoleType.Driver;
+    [Range(1, long.MaxValue)]
+    public long RoleId { get; set; } = 4L;
 
     public long? SalaryConfigId { get; set; }
 
@@ -424,7 +425,8 @@ public class CrewCandidateDropdownDto
     public string PhoneNo { get; set; } = string.Empty;
     public IReadOnlyList<string> Roles { get; set; } = Array.Empty<string>();
     public bool HasDriverProfile { get; set; }
-    public CrewRoleType SuggestedCrewRole { get; set; }
+    public long SuggestedRoleId { get; set; }
+    public string SuggestedRoleName { get; set; } = string.Empty;
 }
 
 public class CreateJobRequest : IValidatableObject

@@ -57,6 +57,7 @@ public interface IOperationsRepository
     Task<Dictionary<long, RateCard>> GetRateCardsByIdsAsync(long tenantId, IReadOnlyCollection<long> rateCardIds, CancellationToken ct = default);
     Task<decimal?> GetLastJobEndReadingAsync(long tenantId, long vehicleId, long? implementAssetId, CancellationToken ct = default);
     Task<HashSet<long>> GetActiveUserIdsAsync(long tenantId, IReadOnlyCollection<long> userIds, CancellationToken ct = default);
+    Task<HashSet<long>> GetValidCrewRoleIdsAsync(long tenantId, IReadOnlyCollection<long> roleIds, CancellationToken ct = default);
     Task<IReadOnlyList<SalaryConfig>> GetActiveSalaryConfigsForCrewResolutionAsync(long tenantId, IReadOnlyCollection<long> userIds, CancellationToken ct = default);
     Task UpdateVehicleKilometersBatchAsync(long tenantId, IReadOnlyDictionary<long, decimal> maxKilometersByVehicle, CancellationToken ct = default);
     Task<bool> VehicleTypeExistsAsync(long tenantId, long vehicleTypeId, CancellationToken ct = default);

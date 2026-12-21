@@ -246,7 +246,8 @@ public class AmountTallyService : BaseService, IAmountTallyService
         JobKey = t.JobCrewAssignment?.JobVehicleLog?.Job?.JobKey,
         WorkDate = t.JobCrewAssignment?.JobVehicleLog?.WorkDate,
         VehicleNumber = t.JobCrewAssignment?.JobVehicleLog?.Vehicle?.VehicleNumber,
-        CrewRoleLabel = t.JobCrewAssignment?.CrewRoleType.ToString(),
+        RoleId = t.JobCrewAssignment?.RoleId,
+        CrewRoleLabel = t.JobCrewAssignment?.Role?.RoleName,
         Amount = t.Amount,
         TransactionType = t.TransactionType,
         Incentive = t.Incentive,
@@ -285,7 +286,7 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
         long userId,
         long? vehicleId,
         long? implementAssetId,
-        CrewRoleType crewRoleType,
+        long roleId,
         DateOnly? workDate = null,
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
@@ -295,7 +296,7 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
             var result = SalaryRuleResolver.Resolve(
                 configs,
                 userId,
-                crewRoleType,
+                roleId,
                 vehicleId,
                 vehicleTypeId,
                 implementAssetId,
@@ -383,14 +384,14 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
     public Task<ServiceResult<SalaryConfigDto>> CreateAsync(long tenantId, long actorUserId, CreateSalaryConfigRequest request, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            if (await ValidateSalaryScopeAsync(tenantId, request.UserId, request.VehicleTypeId, request.VehicleId, request.ImplementAssetId, request.EffectiveFrom, request.EffectiveTo, request.IsTemporaryOverride, ct) is { } error)
+            if (await ValidateSalaryScopeAsync(tenantId, request.UserId, request.RoleId, request.VehicleTypeId, request.VehicleId, request.ImplementAssetId, request.EffectiveFrom, request.EffectiveTo, request.IsTemporaryOverride, ct) is { } error)
                 return error;
 
             var entity = new SalaryConfig
             {
                 TenantId = tenantId,
                 UserId = request.UserId,
-                CrewRoleType = request.CrewRoleType,
+                RoleId = request.RoleId,
                 VehicleTypeId = request.VehicleTypeId,
                 VehicleId = request.VehicleId,
                 ImplementAssetId = request.ImplementAssetId,
@@ -417,11 +418,11 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
             if (entity == null)
                 return ServiceResult<SalaryConfigDto>.NotFound($"Salary config {id} not found.");
 
-            if (await ValidateSalaryScopeAsync(tenantId, request.UserId, request.VehicleTypeId, request.VehicleId, request.ImplementAssetId, request.EffectiveFrom, request.EffectiveTo, request.IsTemporaryOverride, ct) is { } error)
+            if (await ValidateSalaryScopeAsync(tenantId, request.UserId, request.RoleId, request.VehicleTypeId, request.VehicleId, request.ImplementAssetId, request.EffectiveFrom, request.EffectiveTo, request.IsTemporaryOverride, ct) is { } error)
                 return error;
 
             entity.UserId = request.UserId;
-            entity.CrewRoleType = request.CrewRoleType;
+            entity.RoleId = request.RoleId;
             entity.VehicleTypeId = request.VehicleTypeId;
             entity.VehicleId = request.VehicleId;
             entity.ImplementAssetId = request.ImplementAssetId;
@@ -455,6 +456,7 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
     private async Task<ServiceResult<SalaryConfigDto>?> ValidateSalaryScopeAsync(
         long tenantId,
         long? userId,
+        long roleId,
         long? vehicleTypeId,
         long? vehicleId,
         long? implementAssetId,
@@ -471,6 +473,9 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
 
         if (userId.HasValue && !await _repo.UserExistsAsync(tenantId, userId.Value, ct))
             return ServiceResult<SalaryConfigDto>.NotFound($"User {userId.Value} not found.");
+
+        if (!await _repo.RoleExistsForCrewAsync(tenantId, roleId, ct))
+            return ServiceResult<SalaryConfigDto>.NotFound($"Crew role {roleId} not found or inactive.");
 
         if (vehicleTypeId.HasValue && !await _repo.VehicleTypeExistsAsync(tenantId, vehicleTypeId.Value, ct))
             return ServiceResult<SalaryConfigDto>.NotFound($"Vehicle type {vehicleTypeId.Value} not found.");
@@ -490,7 +495,8 @@ public class SalaryConfigService : BaseService, ISalaryConfigService
         TenantId = s.TenantId,
         UserId = s.UserId,
         UserName = s.User?.Name,
-        CrewRoleType = s.CrewRoleType,
+        RoleId = s.RoleId,
+        RoleName = s.Role?.RoleName,
         VehicleTypeId = s.VehicleTypeId,
         VehicleTypeName = s.VehicleType?.TypeName,
         VehicleId = s.VehicleId,

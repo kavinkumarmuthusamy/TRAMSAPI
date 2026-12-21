@@ -8,7 +8,7 @@ public class SalaryConfig : ISoftDeletable
     public long SalaryConfigId { get; set; }
     public long TenantId { get; set; }
     public long? UserId { get; set; }
-    public CrewRoleType CrewRoleType { get; set; } = CrewRoleType.Driver;
+    public long RoleId { get; set; } = 4L; // Default: Driver role (RoleId = 4)
     public long? VehicleTypeId { get; set; }
     public long? VehicleId { get; set; }
     public long? ImplementAssetId { get; set; }
@@ -26,6 +26,7 @@ public class SalaryConfig : ISoftDeletable
 
     // Navigation properties
     public virtual User? User { get; set; }
+    public virtual Role? Role { get; set; }
     public virtual VehicleType? VehicleType { get; set; }
     public virtual Vehicle? Vehicle { get; set; }
     public virtual ImplementAsset? ImplementAsset { get; set; }

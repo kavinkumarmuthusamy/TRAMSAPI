@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using TRAMSAPI.Application.DTOs.Financials;
 using TRAMSAPI.Application.Interfaces;
-using TRAMSAPI.Domain.Enums;
 using TRAMSAPI.Web.Common;
 
 namespace TRAMSAPI.Web.Controllers.Financials;
@@ -41,7 +40,7 @@ public class SalaryConfigsController : ApiControllerBase
         [FromQuery] long userId,
         [FromQuery] long? vehicleId,
         [FromQuery] long? implementAssetId,
-        [FromQuery] CrewRoleType crewRoleType = CrewRoleType.Driver,
+        [FromQuery] long roleId = 4L,
         [FromQuery] DateOnly? workDate = null,
         [FromQuery] long? tenantId = null,
         CancellationToken ct = default)
@@ -49,10 +48,13 @@ public class SalaryConfigsController : ApiControllerBase
         if (userId <= 0)
             return FailResponse(StatusCodes.Status400BadRequest, "UserId must be greater than zero.");
 
+        if (roleId <= 0)
+            return FailResponse(StatusCodes.Status400BadRequest, "RoleId must be greater than zero.");
+
         if (!TryResolveTenantId(tenantId, out var resolvedTenantId, out var error))
             return error!;
 
-        var result = await _service.ResolveRuleAsync(resolvedTenantId, userId, vehicleId, implementAssetId, crewRoleType, workDate, ct);
+        var result = await _service.ResolveRuleAsync(resolvedTenantId, userId, vehicleId, implementAssetId, roleId, workDate, ct);
         return FromServiceResult(result);
     }
 
