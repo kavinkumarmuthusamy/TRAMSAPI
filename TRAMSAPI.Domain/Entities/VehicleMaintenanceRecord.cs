@@ -6,7 +6,8 @@ public class VehicleMaintenanceRecord : ISoftDeletable
 {
     public long VehicleMaintenanceRecordId { get; set; }
     public long TenantId { get; set; }
-    public long VehicleId { get; set; }
+    public long? VehicleId { get; set; }
+    public long? ImplementAssetId { get; set; }
     public long MaintenanceTypeId { get; set; }
     public DateOnly ServiceDate { get; set; }
     public decimal? ServiceReading { get; set; }
@@ -20,6 +21,7 @@ public class VehicleMaintenanceRecord : ISoftDeletable
 
     // Navigation properties
     public virtual Vehicle? Vehicle { get; set; }
+    public virtual ImplementAsset? ImplementAsset { get; set; }
     public virtual MaintenanceType? MaintenanceType { get; set; }
     public virtual ICollection<Expense> Expenses { get; set; } = new List<Expense>();
 }

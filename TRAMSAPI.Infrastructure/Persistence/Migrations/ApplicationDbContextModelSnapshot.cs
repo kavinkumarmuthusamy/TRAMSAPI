@@ -5204,6 +5204,10 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("description");
 
+                    b.Property<long?>("ImplementAssetId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("implement_asset_id");
+
                     b.Property<bool>("IsDelete")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -5240,11 +5244,13 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("tenant_id");
 
-                    b.Property<long>("VehicleId")
+                    b.Property<long?>("VehicleId")
                         .HasColumnType("bigint")
                         .HasColumnName("vehicle_id");
 
                     b.HasKey("VehicleMaintenanceRecordId");
+
+                    b.HasIndex("ImplementAssetId");
 
                     b.HasIndex("MaintenanceTypeId");
 
@@ -5724,6 +5730,11 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("TRAMSAPI.Domain.Entities.VehicleMaintenanceRecord", b =>
                 {
+                    b.HasOne("TRAMSAPI.Domain.Entities.ImplementAsset", "ImplementAsset")
+                        .WithMany()
+                        .HasForeignKey("ImplementAssetId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TRAMSAPI.Domain.Entities.MaintenanceType", "MaintenanceType")
                         .WithMany("MaintenanceRecords")
                         .HasForeignKey("MaintenanceTypeId")
@@ -5733,8 +5744,9 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                     b.HasOne("TRAMSAPI.Domain.Entities.Vehicle", "Vehicle")
                         .WithMany("MaintenanceRecords")
                         .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ImplementAsset");
 
                     b.Navigation("MaintenanceType");
 

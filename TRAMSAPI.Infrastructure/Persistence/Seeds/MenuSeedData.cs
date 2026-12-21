@@ -64,9 +64,9 @@ public static class MenuSeedData
         // Administration
         new(12, "System Logs",             "audit_logs",                 null, 11, false, [ViewActionId]),
         new(27, "Data Audits",             "data_audits",                12,   1,  true,  [ViewActionId]),
-        new(28, "UI Error Cache",          "client_error_cache",         12,   2,  false, [ViewActionId, DeleteActionId]),
+        new(28, "UI Error Cache",          "client_error_cache",         12,   2,  true,  [ViewActionId, DeleteActionId]),
         new(29, "Login History",           "login_history",              12,   3,  false, [ViewActionId]),
-        new(30, "Table Catalog",           "table_catalog",              12,   4,  false, [ViewActionId]),
+        new(30, "Table Catalog",           "table_catalog",              12,   4,  true,  [ViewActionId]),
 
         new(2,  "Users & Access",          "settings",                   null, 12, false, [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),
         new(31, "Roles",                   "roles",                      2,    1,  false, [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),

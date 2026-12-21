@@ -23,6 +23,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
     public async Task<ServiceResult<PagedResultDto<VehicleMaintenanceRecordDto>>> GetAllAsync(
         long tenantId,
         long? vehicleId = null,
+        long? implementAssetId = null,
         long? maintenanceTypeId = null,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,
@@ -41,6 +42,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             var items = await _repository.GetAllAsync(
                 tenantId,
                 vehicleId,
+                implementAssetId,
                 maintenanceTypeId,
                 fromDate,
                 toDate,
@@ -50,6 +52,8 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             {
                 items = items.Where(x =>
                     (x.Vehicle?.VehicleNumber != null && x.Vehicle.VehicleNumber.ToLowerInvariant().Contains(search)) ||
+                    (x.ImplementAsset?.ImplementCode != null && x.ImplementAsset.ImplementCode.ToLowerInvariant().Contains(search)) ||
+                    (x.ImplementAsset?.Name != null && x.ImplementAsset.Name.ToLowerInvariant().Contains(search)) ||
                     (x.MaintenanceType?.MaintenanceName != null && x.MaintenanceType.MaintenanceName.ToLowerInvariant().Contains(search)) ||
                     (x.ServiceProviderName != null && x.ServiceProviderName.ToLowerInvariant().Contains(search)) ||
                     (x.ServicePerformedBy != null && x.ServicePerformedBy.ToLowerInvariant().Contains(search)) ||
@@ -99,6 +103,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             var validationError = await ValidateRecordAsync(
                 request.TenantId,
                 request.VehicleId,
+                request.ImplementAssetId,
                 request.MaintenanceTypeId,
                 request.ServiceReading,
                 request.NextServiceReading,
@@ -113,6 +118,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             {
                 TenantId = request.TenantId,
                 VehicleId = request.VehicleId,
+                ImplementAssetId = request.VehicleId.HasValue ? null : request.ImplementAssetId,
                 MaintenanceTypeId = request.MaintenanceTypeId,
                 ServiceDate = request.ServiceDate,
                 ServiceReading = request.ServiceReading,
@@ -156,6 +162,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             var validationError = await ValidateRecordAsync(
                 entity.TenantId,
                 request.VehicleId,
+                request.ImplementAssetId,
                 request.MaintenanceTypeId,
                 request.ServiceReading,
                 request.NextServiceReading,
@@ -167,6 +174,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             }
 
             entity.VehicleId = request.VehicleId;
+            entity.ImplementAssetId = request.VehicleId.HasValue ? null : request.ImplementAssetId;
             entity.MaintenanceTypeId = request.MaintenanceTypeId;
             entity.ServiceDate = request.ServiceDate;
             entity.ServiceReading = request.ServiceReading;
@@ -222,20 +230,46 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
 
     private async Task<string?> ValidateRecordAsync(
         long tenantId,
-        long vehicleId,
+        long? vehicleId,
+        long? implementAssetId,
         long maintenanceTypeId,
         decimal? serviceReading,
         decimal? nextServiceReading,
         CancellationToken cancellationToken)
     {
+        if (vehicleId.HasValue && vehicleId.Value <= 0)
+        {
+            return "VehicleId must be a positive number.";
+        }
+
+        if (implementAssetId.HasValue && implementAssetId.Value <= 0)
+        {
+            return "ImplementAssetId must be a positive number.";
+        }
+
+        if (vehicleId.HasValue && implementAssetId.HasValue)
+        {
+            return "A maintenance record cannot be linked to both a Vehicle and an Implement Asset simultaneously.";
+        }
+
+        if (!vehicleId.HasValue && !implementAssetId.HasValue)
+        {
+            return "Select either a Vehicle or an Implement Asset.";
+        }
+
         if (serviceReading.HasValue && nextServiceReading.HasValue && nextServiceReading.Value < serviceReading.Value)
         {
             return "NextServiceReading cannot be less than ServiceReading.";
         }
 
-        if (!await _repository.VehicleExistsAsync(vehicleId, tenantId, cancellationToken))
+        if (vehicleId.HasValue && !await _repository.VehicleExistsAsync(vehicleId.Value, tenantId, cancellationToken))
         {
-            return $"Vehicle {vehicleId} was not found for tenant {tenantId}.";
+            return $"Vehicle {vehicleId.Value} was not found for tenant {tenantId}.";
+        }
+
+        if (implementAssetId.HasValue && !await _repository.ImplementAssetExistsAsync(implementAssetId.Value, tenantId, cancellationToken))
+        {
+            return $"Implement asset {implementAssetId.Value} was not found for tenant {tenantId}.";
         }
 
         if (!await _repository.MaintenanceTypeExistsAsync(maintenanceTypeId, tenantId, cancellationToken))
@@ -252,6 +286,9 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         TenantId = entity.TenantId,
         VehicleId = entity.VehicleId,
         VehicleNumber = entity.Vehicle?.VehicleNumber,
+        ImplementAssetId = entity.ImplementAssetId,
+        ImplementCode = entity.ImplementAsset?.ImplementCode,
+        ImplementName = entity.ImplementAsset?.Name,
         MaintenanceTypeId = entity.MaintenanceTypeId,
         MaintenanceName = entity.MaintenanceType?.MaintenanceName,
         ServiceDate = entity.ServiceDate,
