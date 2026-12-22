@@ -43,7 +43,9 @@ public interface IOperationsRepository
     // JobPayments
     Task<(IReadOnlyList<JobPayment> Items, int TotalCount)> GetPagedJobPaymentsAsync(long tenantId, JobPaymentFilterDto filter, CancellationToken ct = default);
     Task<JobPayment?> GetJobPaymentByIdAsync(long tenantId, long id, CancellationToken ct = default);
+    Task<IReadOnlyList<Job>> GetJobsWithPaymentsByIdsAsync(long tenantId, IReadOnlyCollection<long> jobIds, CancellationToken ct = default);
     Task<JobPayment> AddJobPaymentAsync(JobPayment entity, CancellationToken ct = default);
+    Task AddJobPaymentsBatchAsync(IReadOnlyList<JobPayment> entities, CancellationToken ct = default);
     Task UpdateJobPaymentAsync(JobPayment entity, CancellationToken ct = default);
 
     // Reference Checks & Setup Lookups
@@ -103,6 +105,7 @@ public interface IJobPaymentService
     Task<ServiceResult<PagedResultDto<JobPaymentDto>>> GetAllAsync(long tenantId, JobPaymentFilterDto filter, CancellationToken ct = default);
     Task<ServiceResult<JobPaymentDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default);
     Task<ServiceResult<JobPaymentDto>> CreateAsync(long tenantId, long actorUserId, CreateJobPaymentRequest request, CancellationToken ct = default);
+    Task<ServiceResult<IReadOnlyList<JobPaymentDto>>> CreateClientBatchAsync(long tenantId, long actorUserId, CreateClientBatchJobPaymentRequest request, CancellationToken ct = default);
     Task<ServiceResult<JobPaymentDto>> UpdateAsync(long tenantId, long id, long actorUserId, UpdateJobPaymentRequest request, CancellationToken ct = default);
     Task<ServiceResult<bool>> DeleteAsync(long tenantId, long id, CancellationToken ct = default);
 }

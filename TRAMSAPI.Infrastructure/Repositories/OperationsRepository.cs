@@ -948,6 +948,9 @@ public class OperationsRepository : IOperationsRepository
         if (filter.JobId.HasValue)
             query = query.Where(p => p.JobId == filter.JobId.Value);
 
+        if (filter.CustomerId.HasValue)
+            query = query.Where(p => p.Job != null && p.Job.CustomerId == filter.CustomerId.Value);
+
         if (!string.IsNullOrWhiteSpace(filter.JobKey))
         {
             var jk = filter.JobKey.Trim().ToUpperInvariant();
@@ -961,11 +964,16 @@ public class OperationsRepository : IOperationsRepository
         {
             query = query.Where(p =>
                 p.JobKey.ToLower().Contains(s) ||
-                (p.PaymentType != null && p.PaymentType.ToLower().Contains(s)));
+                (p.PaymentType != null && p.PaymentType.ToLower().Contains(s)) ||
+                (p.Job != null && _context.Users.Any(u =>
+                    u.TenantId == tenantId &&
+                    u.UserId == p.Job.CustomerId &&
+                    u.Name.ToLower().Contains(s))));
         }
 
         var pagedQuery = query
             .OrderByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.JobPaymentId)
             .Skip((filter.NormalizedPageNumber - 1) * filter.NormalizedPageSize)
             .Take(filter.NormalizedPageSize)
             .Select(p => new JobPayment
@@ -980,7 +988,7 @@ public class OperationsRepository : IOperationsRepository
                 PaymentType = p.PaymentType,
                 CreatedAt = p.CreatedAt,
                 UpdatedAt = p.UpdatedAt,
-                Job = p.Job == null ? null : new Job { JobId = p.Job.JobId, JobKey = p.Job.JobKey, TotalAmount = p.Job.TotalAmount }
+                Job = p.Job == null ? null : new Job { JobId = p.Job.JobId, JobKey = p.Job.JobKey, CustomerId = p.Job.CustomerId, TotalAmount = p.Job.TotalAmount }
             });
 
         return await PagedQueryHelper.ExecutePagedAsync(query, pagedQuery, filter.NormalizedPageNumber, ct);
@@ -995,11 +1003,35 @@ public class OperationsRepository : IOperationsRepository
                 p.Job != null &&
                 !p.Job.IsDelete, ct);
 
+    public async Task<IReadOnlyList<Job>> GetJobsWithPaymentsByIdsAsync(
+        long tenantId,
+        IReadOnlyCollection<long> jobIds,
+        CancellationToken ct = default)
+    {
+        var ids = jobIds.Distinct().ToList();
+        return await _context.Jobs
+            .AsNoTracking()
+            .Include(j => j.JobPayments)
+            .Where(j => j.TenantId == tenantId && ids.Contains(j.JobId))
+            .ToListAsync(ct);
+    }
+
     public async Task<JobPayment> AddJobPaymentAsync(JobPayment entity, CancellationToken ct = default)
     {
         await _context.JobPayments.AddAsync(entity, ct);
         await _context.SaveChangesAsync(ct);
         return (await GetJobPaymentByIdAsync(entity.TenantId, entity.JobPaymentId, ct))!;
+    }
+
+    public async Task AddJobPaymentsBatchAsync(IReadOnlyList<JobPayment> entities, CancellationToken ct = default)
+    {
+        if (entities.Count == 0) return;
+
+        await _context.ExecuteInTransactionAsync(async token =>
+        {
+            await _context.JobPayments.AddRangeAsync(entities, token);
+            await _context.SaveChangesAsync(token);
+        }, ct);
     }
 
     public async Task UpdateJobPaymentAsync(JobPayment entity, CancellationToken ct = default)

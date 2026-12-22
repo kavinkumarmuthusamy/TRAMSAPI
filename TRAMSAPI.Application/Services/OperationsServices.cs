@@ -1160,17 +1160,29 @@ public class JobPaymentService : BaseService, IJobPaymentService
         ExecuteAsync(async () =>
         {
             var (items, total) = await _repo.GetPagedJobPaymentsAsync(tenantId, filter, ct);
+            var customerIds = items.Where(p => p.Job != null).Select(p => p.Job!.CustomerId).Distinct().ToList();
+            var customerNames = await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct);
             return ServiceResult<PagedResultDto<JobPaymentDto>>.Ok(
-                PagedResultDto<JobPaymentDto>.Create(items.Select(MapPayment).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+                PagedResultDto<JobPaymentDto>.Create(
+                    items.Select(p => MapPayment(p, p.Job != null ? customerNames.GetValueOrDefault(p.Job.CustomerId) : null)).ToList(),
+                    total,
+                    filter.NormalizedPageNumber,
+                    filter.NormalizedPageSize));
         }, "retrieving job payments", ct);
 
     public Task<ServiceResult<JobPaymentDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             var entity = await _repo.GetJobPaymentByIdAsync(tenantId, id, ct);
-            return entity == null
-                ? ServiceResult<JobPaymentDto>.NotFound($"Job payment {id} not found.")
-                : ServiceResult<JobPaymentDto>.Ok(MapPayment(entity));
+            if (entity == null)
+                return ServiceResult<JobPaymentDto>.NotFound($"Job payment {id} not found.");
+
+            var customerNames = entity.Job != null
+                ? await _repo.GetCustomerNamesAsync(tenantId, [entity.Job.CustomerId], ct)
+                : new Dictionary<long, string>();
+
+            return ServiceResult<JobPaymentDto>.Ok(
+                MapPayment(entity, entity.Job != null ? customerNames.GetValueOrDefault(entity.Job.CustomerId) : null));
         }, $"retrieving job payment {id}", ct);
 
     public Task<ServiceResult<JobPaymentDto>> CreateAsync(long tenantId, long actorUserId, CreateJobPaymentRequest request, CancellationToken ct = default) =>
@@ -1197,8 +1209,129 @@ public class JobPaymentService : BaseService, IJobPaymentService
             };
 
             var created = await _repo.AddJobPaymentAsync(entity, ct);
-            return ServiceResult<JobPaymentDto>.Created(MapPayment(created), "Job payment recorded successfully.");
+            var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [job.CustomerId], ct);
+            return ServiceResult<JobPaymentDto>.Created(
+                MapPayment(created, customerNames.GetValueOrDefault(job.CustomerId)),
+                "Job payment recorded successfully.");
         }, "recording job payment", ct);
+
+    public Task<ServiceResult<IReadOnlyList<JobPaymentDto>>> CreateClientBatchAsync(
+        long tenantId,
+        long actorUserId,
+        CreateClientBatchJobPaymentRequest request,
+        CancellationToken ct = default) =>
+        ExecuteAsync(async () =>
+        {
+            if (!await _repo.CustomerExistsAsync(tenantId, request.CustomerId, ct))
+                return ServiceResult<IReadOnlyList<JobPaymentDto>>.NotFound($"Customer user {request.CustomerId} not found.");
+
+            var orderedDistinctJobIds = new List<long>();
+            var seen = new HashSet<long>();
+            foreach (var jobId in request.JobIds)
+            {
+                if (jobId > 0 && seen.Add(jobId))
+                    orderedDistinctJobIds.Add(jobId);
+            }
+
+            if (orderedDistinctJobIds.Count == 0)
+                return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest("Select at least one valid job.");
+
+            var discountTotal = request.Discount ?? 0m;
+            var totalToApply = request.CollectedAmount + discountTotal;
+            if (totalToApply <= 0m)
+                return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest("CollectedAmount or Discount must be greater than zero.");
+
+            var jobs = await _repo.GetJobsWithPaymentsByIdsAsync(tenantId, orderedDistinctJobIds, ct);
+            var jobsById = jobs.ToDictionary(j => j.JobId);
+
+            var selectedRows = new List<(Job Job, decimal RemainingDue)>(orderedDistinctJobIds.Count);
+            foreach (var jobId in orderedDistinctJobIds)
+            {
+                if (!jobsById.TryGetValue(jobId, out var job))
+                    return ServiceResult<IReadOnlyList<JobPaymentDto>>.NotFound($"Job {jobId} was not found.");
+
+                if (job.CustomerId != request.CustomerId)
+                    return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest($"Job {job.JobKey} does not belong to the selected client.");
+
+                if (job.JobStatus == JobStatusType.Cancelled)
+                    return ServiceResult<IReadOnlyList<JobPaymentDto>>.Conflict($"Cannot record payments for cancelled job {job.JobKey}.");
+
+                var existingApplied = job.JobPayments
+                    .Where(p => !p.IsDelete)
+                    .Sum(p => p.CollectedAmount + (p.Discount ?? 0m));
+
+                var remainingDue = Math.Max(0m, job.TotalAmount - existingApplied);
+                if (remainingDue <= 0.01m)
+                    return ServiceResult<IReadOnlyList<JobPaymentDto>>.Conflict($"Job {job.JobKey} is already fully paid.");
+
+                selectedRows.Add((job, remainingDue));
+            }
+
+            var totalSelectedDue = selectedRows.Sum(r => r.RemainingDue);
+            if (totalToApply > totalSelectedDue + 0.01m)
+            {
+                return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest(
+                    $"Collected + discount ({totalToApply:0.00}) exceeds the selected jobs' total due ({totalSelectedDue:0.00}).");
+            }
+
+            var remainingCollected = request.CollectedAmount;
+            var remainingDiscount = discountTotal;
+            var now = DateTime.UtcNow;
+            var paymentType = NormalizeOptional(request.PaymentType);
+            var newPayments = new List<JobPayment>();
+
+            foreach (var (job, due) in selectedRows)
+            {
+                if (remainingCollected <= 0m && remainingDiscount <= 0m)
+                    break;
+
+                var allocCollected = Math.Min(due, remainingCollected);
+                var dueAfterCash = due - allocCollected;
+                var allocDiscount = Math.Min(dueAfterCash, remainingDiscount);
+                var appliedForJob = allocCollected + allocDiscount;
+
+                if (appliedForJob <= 0m)
+                    continue;
+
+                remainingCollected -= allocCollected;
+                remainingDiscount -= allocDiscount;
+
+                var remainingAfter = due - appliedForJob;
+                var settlementStatus = remainingAfter <= 0.01m
+                    ? SettlementType.Fully_Paid
+                    : SettlementType.Partially_Paid;
+
+                newPayments.Add(new JobPayment
+                {
+                    TenantId = tenantId,
+                    JobId = job.JobId,
+                    JobKey = job.JobKey,
+                    CollectedAmount = Math.Round(allocCollected, 2, MidpointRounding.AwayFromZero),
+                    Discount = allocDiscount > 0m ? Math.Round(allocDiscount, 2, MidpointRounding.AwayFromZero) : null,
+                    SettlementStatus = settlementStatus,
+                    PaymentType = paymentType,
+                    CreatedAt = now,
+                    CreatedBy = actorUserId
+                });
+            }
+
+            if (newPayments.Count == 0)
+                return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest("Payment amount could not be applied to any selected job.");
+
+            await _repo.AddJobPaymentsBatchAsync(newPayments, ct);
+
+            var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [request.CustomerId], ct);
+            var customerName = customerNames.GetValueOrDefault(request.CustomerId);
+            foreach (var p in newPayments)
+            {
+                p.Job = jobsById[p.JobId];
+            }
+
+            var dtos = newPayments.Select(p => MapPayment(p, customerName)).ToList();
+            return ServiceResult<IReadOnlyList<JobPaymentDto>>.Created(
+                dtos,
+                $"Recorded payment across {dtos.Count} job(s).");
+        }, "recording client batch job payment", ct);
 
     public Task<ServiceResult<JobPaymentDto>> UpdateAsync(long tenantId, long id, long actorUserId, UpdateJobPaymentRequest request, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
@@ -1225,7 +1358,10 @@ public class JobPaymentService : BaseService, IJobPaymentService
 
             await _repo.UpdateJobPaymentAsync(entity, ct);
             var reloaded = await _repo.GetJobPaymentByIdAsync(tenantId, id, ct) ?? entity;
-            return ServiceResult<JobPaymentDto>.Ok(MapPayment(reloaded), "Job payment updated successfully.");
+            var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [job.CustomerId], ct);
+            return ServiceResult<JobPaymentDto>.Ok(
+                MapPayment(reloaded, customerNames.GetValueOrDefault(job.CustomerId)),
+                "Job payment updated successfully.");
         }, $"updating job payment {id}", ct);
 
     public Task<ServiceResult<bool>> DeleteAsync(long tenantId, long id, CancellationToken ct = default) =>
@@ -1281,12 +1417,14 @@ public class JobPaymentService : BaseService, IJobPaymentService
         return null;
     }
 
-    private static JobPaymentDto MapPayment(JobPayment p) => new()
+    private static JobPaymentDto MapPayment(JobPayment p, string? customerName = null) => new()
     {
         JobPaymentId = p.JobPaymentId,
         TenantId = p.TenantId,
         JobId = p.JobId,
         JobKey = p.Job?.JobKey ?? p.JobKey,
+        CustomerId = p.Job?.CustomerId,
+        CustomerName = customerName,
         JobTotalAmount = p.Job?.TotalAmount,
         CollectedAmount = p.CollectedAmount,
         Discount = p.Discount,

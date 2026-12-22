@@ -45,6 +45,16 @@ public class JobPaymentsController : ApiControllerBase
         return CreatedFromServiceResult(result, nameof(GetById), new { id = result.Data?.JobPaymentId, tenantId });
     }
 
+    [HttpPost("client-batch")]
+    public async Task<IActionResult> CreateClientBatch([FromBody] CreateClientBatchJobPaymentRequest request, CancellationToken ct)
+    {
+        if (!TryResolveTenantAndUser(request.TenantId, out var tenantId, out var actorUserId, out var error))
+            return error!;
+
+        var result = await _service.CreateClientBatchAsync(tenantId, actorUserId, request, ct);
+        return FromServiceResult(result);
+    }
+
     [HttpPut("{id:long}")]
     public async Task<IActionResult> Update(long id, [FromQuery] long? tenantId, [FromBody] UpdateJobPaymentRequest request, CancellationToken ct)
     {
