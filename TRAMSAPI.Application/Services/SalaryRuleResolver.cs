@@ -12,7 +12,7 @@ public static class SalaryRuleResolver
     public static ResolveSalaryRuleDto Resolve(
         IReadOnlyList<SalaryConfig> candidates,
         long userId,
-        CrewRoleType crewRoleType,
+        long roleId,
         long? vehicleId,
         long? vehicleTypeId,
         long? implementAssetId,
@@ -25,11 +25,11 @@ public static class SalaryRuleResolver
         if (active.Count == 0)
             return new ResolveSalaryRuleDto { Matched = false, MatchTier = "None" };
 
-        // 1. Temporary Override matching user_id + crew_role_type (prefer matching vehicle / vehicle type)
+        // 1. Temporary Override matching user_id + role_id (prefer matching vehicle / vehicle type)
         var tempMatch = active
             .Where(c => c.IsTemporaryOverride
                         && c.UserId == userId
-                        && c.CrewRoleType == crewRoleType
+                        && c.RoleId == roleId
                         && (!c.VehicleId.HasValue || c.VehicleId == vehicleId)
                         && (!c.VehicleTypeId.HasValue || c.VehicleTypeId == vehicleTypeId))
             .OrderByDescending(c => (c.VehicleId.HasValue && c.VehicleId == vehicleId ? 4 : 0)
@@ -43,13 +43,13 @@ public static class SalaryRuleResolver
 
         var permanent = active.Where(c => !c.IsTemporaryOverride).ToList();
 
-        // 2. Exact Permanent: user_id + vehicle_id + crew_role_type
+        // 2. Exact Permanent: user_id + vehicle_id + role_id
         if (vehicleId.HasValue)
         {
             var exactVehicle = permanent
                 .Where(c => c.UserId == userId
                             && c.VehicleId == vehicleId
-                            && c.CrewRoleType == crewRoleType
+                            && c.RoleId == roleId
                             && (!c.ImplementAssetId.HasValue || c.ImplementAssetId == implementAssetId))
                 .OrderByDescending(c => c.ImplementAssetId.HasValue ? 1 : 0)
                 .ThenByDescending(c => c.EffectiveFrom)
@@ -60,14 +60,14 @@ public static class SalaryRuleResolver
                 return ToResult(exactVehicle, "ExactVehicle");
         }
 
-        // 3. Person + Vehicle Type: user_id + vehicle_type_id + crew_role_type
+        // 3. Person + Vehicle Type: user_id + vehicle_type_id + role_id
         if (vehicleTypeId.HasValue)
         {
             var personVehicleType = permanent
                 .Where(c => c.UserId == userId
                             && !c.VehicleId.HasValue
                             && c.VehicleTypeId == vehicleTypeId
-                            && c.CrewRoleType == crewRoleType
+                            && c.RoleId == roleId
                             && (!c.ImplementAssetId.HasValue || c.ImplementAssetId == implementAssetId))
                 .OrderByDescending(c => c.ImplementAssetId.HasValue ? 1 : 0)
                 .ThenByDescending(c => c.EffectiveFrom)
@@ -78,12 +78,12 @@ public static class SalaryRuleResolver
                 return ToResult(personVehicleType, "PersonVehicleType");
         }
 
-        // 4. Person Default: user_id + crew_role_type (no vehicle constraint)
+        // 4. Person Default: user_id + role_id (no vehicle constraint)
         var personDefault = permanent
             .Where(c => c.UserId == userId
                         && !c.VehicleId.HasValue
                         && !c.VehicleTypeId.HasValue
-                        && c.CrewRoleType == crewRoleType
+                        && c.RoleId == roleId
                         && (!c.ImplementAssetId.HasValue || c.ImplementAssetId == implementAssetId))
             .OrderByDescending(c => c.ImplementAssetId.HasValue ? 1 : 0)
             .ThenByDescending(c => c.EffectiveFrom)
@@ -93,10 +93,10 @@ public static class SalaryRuleResolver
         if (personDefault != null)
             return ToResult(personDefault, "PersonDefault");
 
-        // 5. Fleet Default: vehicle / vehicle_type / global + crew_role_type (user_id IS NULL)
+        // 5. Fleet Default: vehicle / vehicle_type / global + role_id (user_id IS NULL)
         var fleetDefault = permanent
             .Where(c => !c.UserId.HasValue
-                        && c.CrewRoleType == crewRoleType
+                        && c.RoleId == roleId
                         && (!c.VehicleId.HasValue || c.VehicleId == vehicleId)
                         && (!c.VehicleTypeId.HasValue || c.VehicleTypeId == vehicleTypeId)
                         && (!c.ImplementAssetId.HasValue || c.ImplementAssetId == implementAssetId))

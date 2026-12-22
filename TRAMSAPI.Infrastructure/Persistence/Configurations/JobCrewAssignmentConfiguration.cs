@@ -27,9 +27,8 @@ public class JobCrewAssignmentConfiguration : IEntityTypeConfiguration<JobCrewAs
                .HasColumnName("user_id")
                .IsRequired();
 
-        builder.Property(e => e.CrewRoleType)
-               .HasColumnName("crew_role_type")
-               .HasConversion<int>()
+        builder.Property(e => e.RoleId)
+               .HasColumnName("role_id")
                .IsRequired();
 
         builder.Property(e => e.SalaryConfigId)
@@ -66,6 +65,11 @@ public class JobCrewAssignmentConfiguration : IEntityTypeConfiguration<JobCrewAs
         builder.HasOne(e => e.User)
                .WithMany()
                .HasForeignKey(e => e.UserId)
+               .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.Role)
+               .WithMany()
+               .HasForeignKey(e => e.RoleId)
                .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.SalaryConfig)

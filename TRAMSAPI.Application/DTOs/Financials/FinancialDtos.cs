@@ -96,6 +96,7 @@ public class AmountTallyDto
     public string? JobKey { get; set; }
     public DateOnly? WorkDate { get; set; }
     public string? VehicleNumber { get; set; }
+    public long? RoleId { get; set; }
     public string? CrewRoleLabel { get; set; }
     public decimal Amount { get; set; }
     public TransactionType TransactionType { get; set; }
@@ -114,8 +115,8 @@ public class UnsettledCrewAssignmentDto
     public string? VehicleNumber { get; set; }
     public long UserId { get; set; }
     public string? UserName { get; set; }
-    public CrewRoleType CrewRoleType { get; set; }
-    public string CrewRoleTypeLabel => CrewRoleType.ToString();
+    public long RoleId { get; set; }
+    public string? RoleName { get; set; }
     public long? SalaryConfigId { get; set; }
     public decimal EarnedAmount { get; set; }
     public decimal BataAllowance { get; set; }
@@ -157,7 +158,7 @@ public class UpdateAmountTallyRequest
 public class SalaryConfigFilterDto : PaginationFilterDto
 {
     public long? UserId { get; set; }
-    public CrewRoleType? CrewRoleType { get; set; }
+    public long? RoleId { get; set; }
     public long? VehicleTypeId { get; set; }
     public long? VehicleId { get; set; }
     public SalaryBasisType? SalaryBasis { get; set; }
@@ -171,8 +172,8 @@ public class SalaryConfigDto
     public long TenantId { get; set; }
     public long? UserId { get; set; }
     public string? UserName { get; set; }
-    public CrewRoleType CrewRoleType { get; set; }
-    public string CrewRoleTypeLabel => CrewRoleType.ToString();
+    public long RoleId { get; set; }
+    public string? RoleName { get; set; }
     public long? VehicleTypeId { get; set; }
     public string? VehicleTypeName { get; set; }
     public long? VehicleId { get; set; }
@@ -231,7 +232,8 @@ public class CreateSalaryConfigRequest : IValidatableObject
     [Range(1, long.MaxValue)]
     public long? UserId { get; set; }
 
-    public CrewRoleType CrewRoleType { get; set; } = CrewRoleType.Driver;
+    [Range(1, long.MaxValue)]
+    public long RoleId { get; set; } = 4L;
 
     [Range(1, long.MaxValue)]
     public long? VehicleTypeId { get; set; }
@@ -279,7 +281,8 @@ public class UpdateSalaryConfigRequest : IValidatableObject
     [Range(1, long.MaxValue)]
     public long? UserId { get; set; }
 
-    public CrewRoleType CrewRoleType { get; set; } = CrewRoleType.Driver;
+    [Range(1, long.MaxValue)]
+    public long RoleId { get; set; } = 4L;
 
     [Range(1, long.MaxValue)]
     public long? VehicleTypeId { get; set; }

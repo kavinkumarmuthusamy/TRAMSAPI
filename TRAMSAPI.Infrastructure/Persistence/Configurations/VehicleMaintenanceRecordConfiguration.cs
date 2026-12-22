@@ -21,7 +21,10 @@ public class VehicleMaintenanceRecordConfiguration : IEntityTypeConfiguration<Ve
 
         builder.Property(e => e.VehicleId)
                .HasColumnName("vehicle_id")
-               .IsRequired();
+               .IsRequired(false);
+
+        builder.Property(e => e.ImplementAssetId)
+               .HasColumnName("implement_asset_id");
 
         builder.Property(e => e.MaintenanceTypeId)
                .HasColumnName("maintenance_type_id")
@@ -62,6 +65,13 @@ public class VehicleMaintenanceRecordConfiguration : IEntityTypeConfiguration<Ve
         builder.HasOne(e => e.Vehicle)
                .WithMany(v => v.MaintenanceRecords)
                .HasForeignKey(e => e.VehicleId)
+               .IsRequired(false)
+               .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(e => e.ImplementAsset)
+               .WithMany()
+               .HasForeignKey(e => e.ImplementAssetId)
+               .IsRequired(false)
                .OnDelete(DeleteBehavior.Restrict);
 
         builder.HasOne(e => e.MaintenanceType)

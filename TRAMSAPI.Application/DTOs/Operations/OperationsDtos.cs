@@ -247,8 +247,8 @@ public class JobCrewAssignmentDto
     public long JobVehicleLogId { get; set; }
     public long UserId { get; set; }
     public string? UserName { get; set; }
-    public CrewRoleType CrewRoleType { get; set; }
-    public string CrewRoleTypeLabel => CrewRoleType.ToString();
+    public long RoleId { get; set; }
+    public string? RoleName { get; set; }
     public long? SalaryConfigId { get; set; }
     public decimal EarnedAmount { get; set; }
     public decimal? BataAllowance { get; set; }
@@ -263,7 +263,8 @@ public class UpsertJobCrewAssignmentRequest
     [Range(1, long.MaxValue)]
     public long UserId { get; set; }
 
-    public CrewRoleType CrewRoleType { get; set; } = CrewRoleType.Driver;
+    [Range(1, long.MaxValue)]
+    public long RoleId { get; set; } = 4L;
 
     public long? SalaryConfigId { get; set; }
 
@@ -424,7 +425,8 @@ public class CrewCandidateDropdownDto
     public string PhoneNo { get; set; } = string.Empty;
     public IReadOnlyList<string> Roles { get; set; } = Array.Empty<string>();
     public bool HasDriverProfile { get; set; }
-    public CrewRoleType SuggestedCrewRole { get; set; }
+    public long SuggestedRoleId { get; set; }
+    public string SuggestedRoleName { get; set; } = string.Empty;
 }
 
 public class CreateJobRequest : IValidatableObject
@@ -539,6 +541,7 @@ public class UpdateAdditionalJobRequest
 public class JobPaymentFilterDto : PaginationFilterDto
 {
     public long? JobId { get; set; }
+    public long? CustomerId { get; set; }
     public string? JobKey { get; set; }
     public SettlementType? SettlementStatus { get; set; }
 }
@@ -549,6 +552,8 @@ public class JobPaymentDto
     public long TenantId { get; set; }
     public long JobId { get; set; }
     public string JobKey { get; set; } = string.Empty;
+    public long? CustomerId { get; set; }
+    public string? CustomerName { get; set; }
     public decimal? JobTotalAmount { get; set; }
     public decimal CollectedAmount { get; set; }
     public decimal? Discount { get; set; }
@@ -610,5 +615,34 @@ public class UpdateJobPaymentRequest : IValidatableObject
     {
         if (!JobId.HasValue && string.IsNullOrWhiteSpace(JobKey))
             yield return new ValidationResult("Specify either JobId or JobKey.", new[] { nameof(JobId), nameof(JobKey) });
+    }
+}
+
+public class CreateClientBatchJobPaymentRequest : IValidatableObject
+{
+    public long TenantId { get; set; }
+
+    [Range(1, long.MaxValue, ErrorMessage = "CustomerId must be a positive number.")]
+    public long CustomerId { get; set; }
+
+    [Required(ErrorMessage = "Select at least one job to pay.")]
+    public List<long> JobIds { get; set; } = new();
+
+    [Range(typeof(decimal), "0", "999999999999.99")]
+    public decimal CollectedAmount { get; set; }
+
+    [Range(typeof(decimal), "0", "999999999999.99")]
+    public decimal? Discount { get; set; }
+
+    [MaxLength(50)]
+    public string? PaymentType { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (JobIds == null || JobIds.Count == 0 || JobIds.All(id => id <= 0))
+            yield return new ValidationResult("Select at least one valid job.", new[] { nameof(JobIds) });
+
+        if (CollectedAmount + (Discount ?? 0m) <= 0m)
+            yield return new ValidationResult("CollectedAmount or Discount must be greater than zero.", new[] { nameof(CollectedAmount), nameof(Discount) });
     }
 }

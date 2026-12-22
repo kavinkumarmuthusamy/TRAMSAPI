@@ -144,7 +144,12 @@ public class FinancialRepository : IFinancialRepository
                 JobCrewAssignment = t.JobCrewAssignment == null ? null : new JobCrewAssignment
                 {
                     JobCrewId = t.JobCrewAssignment.JobCrewId,
-                    CrewRoleType = t.JobCrewAssignment.CrewRoleType,
+                    RoleId = t.JobCrewAssignment.RoleId,
+                    Role = t.JobCrewAssignment.Role == null ? null : new Role
+                    {
+                        RoleId = t.JobCrewAssignment.Role.RoleId,
+                        RoleName = t.JobCrewAssignment.Role.RoleName
+                    },
                     JobVehicleLog = t.JobCrewAssignment.JobVehicleLog == null ? null : new JobVehicleLog
                     {
                         WorkDate = t.JobCrewAssignment.JobVehicleLog.WorkDate,
@@ -160,6 +165,8 @@ public class FinancialRepository : IFinancialRepository
     public Task<AmountTally?> GetTallyByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         _context.AmountTallies
             .Include(t => t.User)
+            .Include(t => t.JobCrewAssignment)
+                .ThenInclude(c => c!.Role)
             .Include(t => t.JobCrewAssignment)
                 .ThenInclude(c => c!.JobVehicleLog)
                     .ThenInclude(l => l!.Job)
@@ -212,7 +219,8 @@ public class FinancialRepository : IFinancialRepository
                 VehicleNumber = c.JobVehicleLog.Vehicle != null ? c.JobVehicleLog.Vehicle.VehicleNumber : null,
                 UserId = c.UserId,
                 UserName = c.User != null ? c.User.Name : null,
-                CrewRoleType = c.CrewRoleType,
+                RoleId = c.RoleId,
+                RoleName = c.Role != null ? c.Role.RoleName : null,
                 SalaryConfigId = c.SalaryConfigId,
                 EarnedAmount = c.EarnedAmount,
                 BataAllowance = c.BataAllowance ?? 0m
@@ -268,8 +276,8 @@ public class FinancialRepository : IFinancialRepository
         if (filter.UserId.HasValue)
             query = query.Where(s => s.UserId == filter.UserId.Value);
 
-        if (filter.CrewRoleType.HasValue)
-            query = query.Where(s => s.CrewRoleType == filter.CrewRoleType.Value);
+        if (filter.RoleId.HasValue)
+            query = query.Where(s => s.RoleId == filter.RoleId.Value);
 
         if (filter.VehicleTypeId.HasValue)
             query = query.Where(s => s.VehicleTypeId == filter.VehicleTypeId.Value);
@@ -290,6 +298,7 @@ public class FinancialRepository : IFinancialRepository
         {
             query = query.Where(s =>
                 (s.User != null && s.User.Name.ToLower().Contains(search)) ||
+                (s.Role != null && s.Role.RoleName.ToLower().Contains(search)) ||
                 (s.VehicleType != null && s.VehicleType.TypeName.ToLower().Contains(search)) ||
                 (s.Vehicle != null && s.Vehicle.VehicleNumber.ToLower().Contains(search)) ||
                 (s.Notes != null && s.Notes.ToLower().Contains(search)));
@@ -306,7 +315,7 @@ public class FinancialRepository : IFinancialRepository
                 SalaryConfigId = s.SalaryConfigId,
                 TenantId = s.TenantId,
                 UserId = s.UserId,
-                CrewRoleType = s.CrewRoleType,
+                RoleId = s.RoleId,
                 VehicleTypeId = s.VehicleTypeId,
                 VehicleId = s.VehicleId,
                 ImplementAssetId = s.ImplementAssetId,
@@ -321,6 +330,7 @@ public class FinancialRepository : IFinancialRepository
                 CreatedAt = s.CreatedAt,
                 CreatedBy = s.CreatedBy,
                 User = s.User == null ? null : new User { UserId = s.User.UserId, Name = s.User.Name },
+                Role = s.Role == null ? null : new Role { RoleId = s.Role.RoleId, RoleName = s.Role.RoleName },
                 VehicleType = s.VehicleType == null ? null : new VehicleType { VehicleTypeId = s.VehicleType.VehicleTypeId, TypeName = s.VehicleType.TypeName },
                 Vehicle = s.Vehicle == null ? null : new Vehicle { VehicleId = s.Vehicle.VehicleId, VehicleNumber = s.Vehicle.VehicleNumber },
                 ImplementAsset = s.ImplementAsset == null ? null : new ImplementAsset { ImplementAssetId = s.ImplementAsset.ImplementAssetId, ImplementCode = s.ImplementAsset.ImplementCode }
@@ -332,6 +342,7 @@ public class FinancialRepository : IFinancialRepository
     public Task<SalaryConfig?> GetSalaryConfigByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         _context.SalaryConfigs
             .Include(s => s.User)
+            .Include(s => s.Role)
             .Include(s => s.VehicleType)
             .Include(s => s.Vehicle)
             .Include(s => s.ImplementAsset)
@@ -443,6 +454,14 @@ public class FinancialRepository : IFinancialRepository
 
     public Task<bool> UserExistsAsync(long tenantId, long userId, CancellationToken ct = default) =>
         _context.Users.AnyAsync(u => u.TenantId == tenantId && u.UserId == userId, ct);
+
+    public Task<bool> RoleExistsForCrewAsync(long tenantId, long roleId, CancellationToken ct = default) =>
+        _context.Roles.AnyAsync(r =>
+            (r.TenantId == tenantId || r.TenantId == 0) &&
+            r.RoleId == roleId &&
+            r.IsActive &&
+            !r.IsSystemRole &&
+            r.RoleName.ToLower() != "developer", ct);
 
     public Task<bool> VehicleTypeExistsAsync(long tenantId, long vehicleTypeId, CancellationToken ct = default) =>
         _context.VehicleTypes.AnyAsync(t =>

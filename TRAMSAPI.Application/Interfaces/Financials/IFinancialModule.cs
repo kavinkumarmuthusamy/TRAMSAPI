@@ -1,7 +1,6 @@
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Financials;
 using TRAMSAPI.Domain.Entities;
-using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Application.Interfaces;
 
@@ -32,6 +31,7 @@ public interface IFinancialRepository
     Task UpdateSalaryConfigAsync(SalaryConfig entity, CancellationToken ct = default);
 
     Task<bool> UserExistsAsync(long tenantId, long userId, CancellationToken ct = default);
+    Task<bool> RoleExistsForCrewAsync(long tenantId, long roleId, CancellationToken ct = default);
     Task<bool> VehicleTypeExistsAsync(long tenantId, long vehicleTypeId, CancellationToken ct = default);
     Task<bool> VehicleExistsAsync(long tenantId, long vehicleId, CancellationToken ct = default);
     Task<bool> ImplementAssetExistsAsync(long tenantId, long implementAssetId, CancellationToken ct = default);
@@ -85,7 +85,7 @@ public interface ISalaryConfigService
 {
     Task<ServiceResult<PagedResultDto<SalaryConfigDto>>> GetAllAsync(long tenantId, SalaryConfigFilterDto filter, CancellationToken ct = default);
     Task<ServiceResult<SalaryConfigDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default);
-    Task<ServiceResult<ResolveSalaryRuleDto>> ResolveRuleAsync(long tenantId, long userId, long? vehicleId, long? implementAssetId, CrewRoleType crewRoleType, DateOnly? workDate = null, CancellationToken ct = default);
+    Task<ServiceResult<ResolveSalaryRuleDto>> ResolveRuleAsync(long tenantId, long userId, long? vehicleId, long? implementAssetId, long roleId, DateOnly? workDate = null, CancellationToken ct = default);
     Task<ServiceResult<MonthlyPayrollSummaryDto>> GetMonthlyProrationAsync(long tenantId, long userId, int year, int month, CancellationToken ct = default);
     Task<ServiceResult<SalaryConfigDto>> CreateAsync(long tenantId, long actorUserId, CreateSalaryConfigRequest request, CancellationToken ct = default);
     Task<ServiceResult<SalaryConfigDto>> UpdateAsync(long tenantId, long id, UpdateSalaryConfigRequest request, CancellationToken ct = default);

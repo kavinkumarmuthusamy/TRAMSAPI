@@ -8,8 +8,11 @@ public class VehicleMaintenanceRecordDto
 {
     public long VehicleMaintenanceRecordId { get; set; }
     public long TenantId { get; set; }
-    public long VehicleId { get; set; }
+    public long? VehicleId { get; set; }
     public string? VehicleNumber { get; set; }
+    public long? ImplementAssetId { get; set; }
+    public string? ImplementCode { get; set; }
+    public string? ImplementName { get; set; }
     public long MaintenanceTypeId { get; set; }
     public string? MaintenanceName { get; set; }
     public DateOnly ServiceDate { get; set; }
@@ -29,8 +32,9 @@ public class CreateVehicleMaintenanceRecordRequest
 {
     public long TenantId { get; set; }
 
-    [Range(1, long.MaxValue, ErrorMessage = "VehicleId must be a positive number.")]
-    public long VehicleId { get; set; }
+    public long? VehicleId { get; set; }
+
+    public long? ImplementAssetId { get; set; }
 
     [Range(1, long.MaxValue, ErrorMessage = "MaintenanceTypeId must be a positive number.")]
     public long MaintenanceTypeId { get; set; }
@@ -58,8 +62,9 @@ public class CreateVehicleMaintenanceRecordRequest
 
 public class UpdateVehicleMaintenanceRecordRequest
 {
-    [Range(1, long.MaxValue, ErrorMessage = "VehicleId must be a positive number.")]
-    public long VehicleId { get; set; }
+    public long? VehicleId { get; set; }
+
+    public long? ImplementAssetId { get; set; }
 
     [Range(1, long.MaxValue, ErrorMessage = "MaintenanceTypeId must be a positive number.")]
     public long MaintenanceTypeId { get; set; }

@@ -357,7 +357,7 @@ public class OperationsRepository : IOperationsRepository
                     })
                     .ToList(),
                 CrewAssignments = l.CrewAssignments
-                    .OrderBy(c => c.CrewRoleType)
+                    .OrderBy(c => c.RoleId)
                     .ThenBy(c => c.JobCrewId)
                     .Select(c => new JobCrewAssignmentDto
                     {
@@ -366,7 +366,8 @@ public class OperationsRepository : IOperationsRepository
                         JobVehicleLogId = c.JobVehicleLogId,
                         UserId = c.UserId,
                         UserName = c.User != null ? c.User.Name : null,
-                        CrewRoleType = c.CrewRoleType,
+                        RoleId = c.RoleId,
+                        RoleName = c.Role != null ? c.Role.RoleName : null,
                         SalaryConfigId = c.SalaryConfigId,
                         EarnedAmount = c.EarnedAmount,
                         BataAllowance = c.BataAllowance,
@@ -393,7 +394,7 @@ public class OperationsRepository : IOperationsRepository
 
         var crew = logs
             .SelectMany(l => l.CrewAssignments)
-            .Select(c => $"{c.UserName ?? $"User #{c.UserId}"} ({c.CrewRoleType})")
+            .Select(c => $"{c.UserName ?? $"User #{c.UserId}"} ({c.RoleName ?? $"Role #{c.RoleId}"})")
             .Distinct()
             .ToList();
 
@@ -727,7 +728,7 @@ public class OperationsRepository : IOperationsRepository
                                 if (!existingCrew.IsSettled)
                                 {
                                     existingCrew.UserId = incomingCrew.UserId;
-                                    existingCrew.CrewRoleType = incomingCrew.CrewRoleType;
+                                    existingCrew.RoleId = incomingCrew.RoleId;
                                     existingCrew.SalaryConfigId = incomingCrew.SalaryConfigId;
                                     existingCrew.EarnedAmount = incomingCrew.EarnedAmount;
                                     existingCrew.BataAllowance = incomingCrew.BataAllowance;
@@ -947,6 +948,9 @@ public class OperationsRepository : IOperationsRepository
         if (filter.JobId.HasValue)
             query = query.Where(p => p.JobId == filter.JobId.Value);
 
+        if (filter.CustomerId.HasValue)
+            query = query.Where(p => p.Job != null && p.Job.CustomerId == filter.CustomerId.Value);
+
         if (!string.IsNullOrWhiteSpace(filter.JobKey))
         {
             var jk = filter.JobKey.Trim().ToUpperInvariant();
@@ -960,11 +964,16 @@ public class OperationsRepository : IOperationsRepository
         {
             query = query.Where(p =>
                 p.JobKey.ToLower().Contains(s) ||
-                (p.PaymentType != null && p.PaymentType.ToLower().Contains(s)));
+                (p.PaymentType != null && p.PaymentType.ToLower().Contains(s)) ||
+                (p.Job != null && _context.Users.Any(u =>
+                    u.TenantId == tenantId &&
+                    u.UserId == p.Job.CustomerId &&
+                    u.Name.ToLower().Contains(s))));
         }
 
         var pagedQuery = query
             .OrderByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.JobPaymentId)
             .Skip((filter.NormalizedPageNumber - 1) * filter.NormalizedPageSize)
             .Take(filter.NormalizedPageSize)
             .Select(p => new JobPayment
@@ -979,7 +988,7 @@ public class OperationsRepository : IOperationsRepository
                 PaymentType = p.PaymentType,
                 CreatedAt = p.CreatedAt,
                 UpdatedAt = p.UpdatedAt,
-                Job = p.Job == null ? null : new Job { JobId = p.Job.JobId, JobKey = p.Job.JobKey, TotalAmount = p.Job.TotalAmount }
+                Job = p.Job == null ? null : new Job { JobId = p.Job.JobId, JobKey = p.Job.JobKey, CustomerId = p.Job.CustomerId, TotalAmount = p.Job.TotalAmount }
             });
 
         return await PagedQueryHelper.ExecutePagedAsync(query, pagedQuery, filter.NormalizedPageNumber, ct);
@@ -994,11 +1003,35 @@ public class OperationsRepository : IOperationsRepository
                 p.Job != null &&
                 !p.Job.IsDelete, ct);
 
+    public async Task<IReadOnlyList<Job>> GetJobsWithPaymentsByIdsAsync(
+        long tenantId,
+        IReadOnlyCollection<long> jobIds,
+        CancellationToken ct = default)
+    {
+        var ids = jobIds.Distinct().ToList();
+        return await _context.Jobs
+            .AsNoTracking()
+            .Include(j => j.JobPayments)
+            .Where(j => j.TenantId == tenantId && ids.Contains(j.JobId))
+            .ToListAsync(ct);
+    }
+
     public async Task<JobPayment> AddJobPaymentAsync(JobPayment entity, CancellationToken ct = default)
     {
         await _context.JobPayments.AddAsync(entity, ct);
         await _context.SaveChangesAsync(ct);
         return (await GetJobPaymentByIdAsync(entity.TenantId, entity.JobPaymentId, ct))!;
+    }
+
+    public async Task AddJobPaymentsBatchAsync(IReadOnlyList<JobPayment> entities, CancellationToken ct = default)
+    {
+        if (entities.Count == 0) return;
+
+        await _context.ExecuteInTransactionAsync(async token =>
+        {
+            await _context.JobPayments.AddRangeAsync(entities, token);
+            await _context.SaveChangesAsync(token);
+        }, ct);
     }
 
     public async Task UpdateJobPaymentAsync(JobPayment entity, CancellationToken ct = default)
@@ -1061,42 +1094,64 @@ public class OperationsRepository : IOperationsRepository
                 u.Name,
                 u.PhoneNo,
                 HasDriverProfile = _context.DriverOperatorDetails.Any(d => d.TenantId == tenantId && d.UserId == u.UserId && d.IsActive),
-                RoleNames = u.UserRoleMappings
+                Roles = u.UserRoleMappings
                     .Where(m => m.TenantId == tenantId && m.IsActive && m.Role != null && m.Role.IsActive)
-                    .Select(m => m.Role!.RoleName)
+                    .Select(m => new
+                    {
+                        m.Role!.RoleId,
+                        m.Role.RoleName,
+                        m.Role.IsSystemRole
+                    })
                     .ToList()
             })
             .ToListAsync(ct);
 
         return rows
-            .Where(r => r.HasDriverProfile || !r.RoleNames.All(rn => rn.Contains("customer", StringComparison.OrdinalIgnoreCase) || rn.Contains("client", StringComparison.OrdinalIgnoreCase)))
+            .Where(r => r.HasDriverProfile || !r.Roles.All(rn => rn.RoleName.Contains("customer", StringComparison.OrdinalIgnoreCase) || rn.RoleName.Contains("client", StringComparison.OrdinalIgnoreCase)))
             .Select(r =>
             {
-                var role = InferCrewRole(r.RoleNames, r.HasDriverProfile);
+                var (suggestedRoleId, suggestedRoleName) = InferCrewRole(
+                    r.Roles.Select(x => (x.RoleId, x.RoleName, x.IsSystemRole)).ToList(),
+                    r.HasDriverProfile);
+
                 return new CrewCandidateDropdownDto
                 {
                     UserId = r.UserId,
                     Name = r.Name,
                     PhoneNo = r.PhoneNo,
-                    Roles = r.RoleNames,
+                    Roles = r.Roles.Select(x => x.RoleName).ToList(),
                     HasDriverProfile = r.HasDriverProfile,
-                    SuggestedCrewRole = role
+                    SuggestedRoleId = suggestedRoleId,
+                    SuggestedRoleName = suggestedRoleName
                 };
             })
             .ToList();
     }
 
-    private static CrewRoleType InferCrewRole(IReadOnlyList<string> roles, bool hasDriverProfile)
+    private static (long RoleId, string RoleName) InferCrewRole(
+        IReadOnlyList<(long RoleId, string RoleName, bool IsSystemRole)> roles,
+        bool hasDriverProfile)
     {
-        foreach (var role in roles)
+        foreach (var keyword in new[] { "operator", "helper", "conductor", "loader", "driver" })
         {
-            if (role.Contains("operator", StringComparison.OrdinalIgnoreCase)) return CrewRoleType.Operator;
-            if (role.Contains("helper", StringComparison.OrdinalIgnoreCase)) return CrewRoleType.Helper;
-            if (role.Contains("conductor", StringComparison.OrdinalIgnoreCase)) return CrewRoleType.Conductor;
-            if (role.Contains("loader", StringComparison.OrdinalIgnoreCase)) return CrewRoleType.Loader_Unloader;
-            if (role.Contains("driver", StringComparison.OrdinalIgnoreCase)) return CrewRoleType.Driver;
+            var match = roles.FirstOrDefault(r => !r.IsSystemRole && r.RoleName.Contains(keyword, StringComparison.OrdinalIgnoreCase));
+            if (match.RoleId > 0)
+                return (match.RoleId, match.RoleName);
         }
-        return hasDriverProfile ? CrewRoleType.Driver : CrewRoleType.Helper;
+
+        var customStaffRole = roles.FirstOrDefault(r =>
+            !r.IsSystemRole &&
+            !r.RoleName.Equals("Developer", StringComparison.OrdinalIgnoreCase) &&
+            !r.RoleName.Equals("Owner", StringComparison.OrdinalIgnoreCase) &&
+            !r.RoleName.Contains("customer", StringComparison.OrdinalIgnoreCase) &&
+            !r.RoleName.Contains("client", StringComparison.OrdinalIgnoreCase));
+
+        if (customStaffRole.RoleId > 0)
+            return (customStaffRole.RoleId, customStaffRole.RoleName);
+
+        return hasDriverProfile
+            ? (4L, "Driver")
+            : (6L, "Helper");
     }
 
     public async Task<Dictionary<long, string>> GetCustomerNamesAsync(
@@ -1296,6 +1351,22 @@ public class OperationsRepository : IOperationsRepository
             .AsNoTracking()
             .Where(u => u.TenantId == tenantId && ids.Contains(u.UserId) && u.IsActive)
             .Select(u => u.UserId)
+            .ToListAsync(ct);
+
+        return valid.ToHashSet();
+    }
+
+    public async Task<HashSet<long>> GetValidCrewRoleIdsAsync(long tenantId, IReadOnlyCollection<long> roleIds, CancellationToken ct = default)
+    {
+        var ids = roleIds.Distinct().ToList();
+        var valid = await _context.Roles
+            .AsNoTracking()
+            .Where(r => (r.TenantId == tenantId || r.TenantId == 0) &&
+                        ids.Contains(r.RoleId) &&
+                        r.IsActive &&
+                        !r.IsSystemRole &&
+                        r.RoleName.ToLower() != "developer")
+            .Select(r => r.RoleId)
             .ToListAsync(ct);
 
         return valid.ToHashSet();

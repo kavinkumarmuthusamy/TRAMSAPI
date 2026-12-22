@@ -9,6 +9,10 @@ public static class UserSeedData
     public const long OwnerRoleId = 2L;
     public const long ClientRoleId = 3L;
     public const long DriverRoleId = 4L;
+    public const long OperatorRoleId = 5L;
+    public const long HelperRoleId = 6L;
+    public const long ConductorRoleId = 7L;
+    public const long LoaderUnloaderRoleId = 8L;
 
     // Deterministic salt (29 chars) for password "Admin" so EF Core migration remains deterministic
     private static readonly string AdminPasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin", "$2a$11$e8xr3VpVy9w5RZZaH6N5qu");
@@ -69,6 +73,46 @@ public static class UserSeedData
                 TenantId = 0,
                 RoleName = "Driver",
                 Description = "Driver / Operator with trip portal access",
+                IsSystemRole = false,
+                IsActive = true,
+                CreatedAt = seedDate
+            },
+            new Role
+            {
+                RoleId = OperatorRoleId,
+                TenantId = 0,
+                RoleName = "Operator",
+                Description = "Vehicle / equipment operator crew role",
+                IsSystemRole = false,
+                IsActive = true,
+                CreatedAt = seedDate
+            },
+            new Role
+            {
+                RoleId = HelperRoleId,
+                TenantId = 0,
+                RoleName = "Helper",
+                Description = "Job helper / assistant crew role",
+                IsSystemRole = false,
+                IsActive = true,
+                CreatedAt = seedDate
+            },
+            new Role
+            {
+                RoleId = ConductorRoleId,
+                TenantId = 0,
+                RoleName = "Conductor",
+                Description = "Trip conductor crew role",
+                IsSystemRole = false,
+                IsActive = true,
+                CreatedAt = seedDate
+            },
+            new Role
+            {
+                RoleId = LoaderUnloaderRoleId,
+                TenantId = 0,
+                RoleName = "Loader/Unloader",
+                Description = "Loader / unloader crew role",
                 IsSystemRole = false,
                 IsActive = true,
                 CreatedAt = seedDate

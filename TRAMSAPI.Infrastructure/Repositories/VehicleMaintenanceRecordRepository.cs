@@ -20,6 +20,7 @@ public class VehicleMaintenanceRecordRepository : IVehicleMaintenanceRecordRepos
     public async Task<IReadOnlyList<VehicleMaintenanceRecord>> GetAllAsync(
         long? tenantId = null,
         long? vehicleId = null,
+        long? implementAssetId = null,
         long? maintenanceTypeId = null,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,
@@ -29,6 +30,7 @@ public class VehicleMaintenanceRecordRepository : IVehicleMaintenanceRecordRepos
             .AsNoTracking()
             .Where(x => !x.IsDelete)
             .Include(x => x.Vehicle)
+            .Include(x => x.ImplementAsset)
             .Include(x => x.MaintenanceType)
             .AsQueryable();
 
@@ -40,6 +42,11 @@ public class VehicleMaintenanceRecordRepository : IVehicleMaintenanceRecordRepos
         if (vehicleId.HasValue)
         {
             query = query.Where(x => x.VehicleId == vehicleId.Value);
+        }
+
+        if (implementAssetId.HasValue)
+        {
+            query = query.Where(x => x.ImplementAssetId == implementAssetId.Value);
         }
 
         if (maintenanceTypeId.HasValue)
@@ -77,6 +84,7 @@ public class VehicleMaintenanceRecordRepository : IVehicleMaintenanceRecordRepos
         return await _dbContext.VehicleMaintenanceRecords
             .AsNoTracking()
             .Include(x => x.Vehicle)
+            .Include(x => x.ImplementAsset)
             .Include(x => x.MaintenanceType)
             .FirstOrDefaultAsync(x => x.VehicleMaintenanceRecordId == id && !x.IsDelete, cancellationToken);
     }
@@ -86,6 +94,13 @@ public class VehicleMaintenanceRecordRepository : IVehicleMaintenanceRecordRepos
         return await _dbContext.Vehicles
             .AsNoTracking()
             .AnyAsync(x => x.VehicleId == vehicleId && x.TenantId == tenantId && !x.IsDelete, cancellationToken);
+    }
+
+    public async Task<bool> ImplementAssetExistsAsync(long implementAssetId, long tenantId, CancellationToken cancellationToken = default)
+    {
+        return await _dbContext.ImplementAssets
+            .AsNoTracking()
+            .AnyAsync(x => x.ImplementAssetId == implementAssetId && x.TenantId == tenantId && !x.IsDelete, cancellationToken);
     }
 
     public async Task<bool> MaintenanceTypeExistsAsync(long maintenanceTypeId, long tenantId, CancellationToken cancellationToken = default)

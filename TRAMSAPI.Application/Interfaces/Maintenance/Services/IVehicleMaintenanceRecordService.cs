@@ -8,6 +8,7 @@ public interface IVehicleMaintenanceRecordService
     Task<ServiceResult<PagedResultDto<VehicleMaintenanceRecordDto>>> GetAllAsync(
         long tenantId,
         long? vehicleId = null,
+        long? implementAssetId = null,
         long? maintenanceTypeId = null,
         DateOnly? fromDate = null,
         DateOnly? toDate = null,

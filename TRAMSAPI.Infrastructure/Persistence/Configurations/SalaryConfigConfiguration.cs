@@ -22,9 +22,8 @@ public class SalaryConfigConfiguration : IEntityTypeConfiguration<SalaryConfig>
         builder.Property(e => e.UserId)
                .HasColumnName("user_id");
 
-        builder.Property(e => e.CrewRoleType)
-               .HasColumnName("crew_role_type")
-               .HasConversion<int>()
+        builder.Property(e => e.RoleId)
+               .HasColumnName("role_id")
                .IsRequired();
 
         builder.Property(e => e.VehicleTypeId)
@@ -87,6 +86,11 @@ public class SalaryConfigConfiguration : IEntityTypeConfiguration<SalaryConfig>
                .IsRequired(false)
                .OnDelete(DeleteBehavior.Restrict);
 
+        builder.HasOne(e => e.Role)
+               .WithMany()
+               .HasForeignKey(e => e.RoleId)
+               .OnDelete(DeleteBehavior.Restrict);
+
         builder.HasOne(e => e.VehicleType)
                .WithMany()
                .HasForeignKey(e => e.VehicleTypeId)
@@ -110,7 +114,7 @@ public class SalaryConfigConfiguration : IEntityTypeConfiguration<SalaryConfig>
                .HasDefaultValue(false)
                .IsRequired();
 
-        builder.HasIndex(e => new { e.TenantId, e.UserId, e.CrewRoleType, e.IsActive })
+        builder.HasIndex(e => new { e.TenantId, e.UserId, e.RoleId, e.IsActive })
                .HasDatabaseName("ix_tb_trams_salary_config_lookup")
                .HasFilter("is_delete = false");
 

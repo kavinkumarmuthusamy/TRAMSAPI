@@ -23,6 +23,7 @@ public class VehicleMaintenanceRecordsController : ApiControllerBase
     public async Task<IActionResult> GetAll(
         [FromQuery] PaginationFilterDto filter,
         [FromQuery] long? vehicleId,
+        [FromQuery] long? implementAssetId,
         [FromQuery] long? maintenanceTypeId,
         [FromQuery] DateOnly? fromDate,
         [FromQuery] DateOnly? toDate,
@@ -34,6 +35,7 @@ public class VehicleMaintenanceRecordsController : ApiControllerBase
         var result = await _recordService.GetAllAsync(
             resolvedTenantId,
             vehicleId,
+            implementAssetId,
             maintenanceTypeId,
             fromDate,
             toDate,

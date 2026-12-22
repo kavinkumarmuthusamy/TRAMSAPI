@@ -2141,10 +2141,6 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("created_by");
 
-                    b.Property<int>("CrewRoleType")
-                        .HasColumnType("integer")
-                        .HasColumnName("crew_role_type");
-
                     b.Property<decimal>("EarnedAmount")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("numeric(18,2)")
@@ -2167,6 +2163,10 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("job_vehicle_log_id");
 
+                    b.Property<long>("RoleId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("role_id");
+
                     b.Property<long?>("SalaryConfigId")
                         .HasColumnType("bigint")
                         .HasColumnName("salary_config_id");
@@ -2182,6 +2182,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                     b.HasKey("JobCrewId");
 
                     b.HasIndex("JobVehicleLogId");
+
+                    b.HasIndex("RoleId");
 
                     b.HasIndex("SalaryConfigId");
 
@@ -4277,6 +4279,50 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                             IsSystemRole = false,
                             RoleName = "Driver",
                             TenantId = 0L
+                        },
+                        new
+                        {
+                            RoleId = 5L,
+                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Vehicle / equipment operator crew role",
+                            IsActive = true,
+                            IsDelete = false,
+                            IsSystemRole = false,
+                            RoleName = "Operator",
+                            TenantId = 0L
+                        },
+                        new
+                        {
+                            RoleId = 6L,
+                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Job helper / assistant crew role",
+                            IsActive = true,
+                            IsDelete = false,
+                            IsSystemRole = false,
+                            RoleName = "Helper",
+                            TenantId = 0L
+                        },
+                        new
+                        {
+                            RoleId = 7L,
+                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Trip conductor crew role",
+                            IsActive = true,
+                            IsDelete = false,
+                            IsSystemRole = false,
+                            RoleName = "Conductor",
+                            TenantId = 0L
+                        },
+                        new
+                        {
+                            RoleId = 8L,
+                            CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "Loader / unloader crew role",
+                            IsActive = true,
+                            IsDelete = false,
+                            IsSystemRole = false,
+                            RoleName = "Loader/Unloader",
+                            TenantId = 0L
                         });
                 });
 
@@ -4296,10 +4342,6 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                     b.Property<long?>("CreatedBy")
                         .HasColumnType("bigint")
                         .HasColumnName("created_by");
-
-                    b.Property<int>("CrewRoleType")
-                        .HasColumnType("integer")
-                        .HasColumnName("crew_role_type");
 
                     b.Property<decimal?>("DefaultBata")
                         .ValueGeneratedOnAdd()
@@ -4342,6 +4384,10 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(255)")
                         .HasColumnName("notes");
 
+                    b.Property<long>("RoleId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("role_id");
+
                     b.Property<decimal>("SalaryAmount")
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("salary_amount");
@@ -4370,13 +4416,15 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ImplementAssetId");
 
+                    b.HasIndex("RoleId");
+
                     b.HasIndex("UserId");
 
                     b.HasIndex("VehicleId");
 
                     b.HasIndex("VehicleTypeId");
 
-                    b.HasIndex("TenantId", "UserId", "CrewRoleType", "IsActive")
+                    b.HasIndex("TenantId", "UserId", "RoleId", "IsActive")
                         .HasDatabaseName("ix_tb_trams_salary_config_lookup")
                         .HasFilter("is_delete = false");
 
@@ -5204,6 +5252,10 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("description");
 
+                    b.Property<long?>("ImplementAssetId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("implement_asset_id");
+
                     b.Property<bool>("IsDelete")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -5240,11 +5292,13 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("tenant_id");
 
-                    b.Property<long>("VehicleId")
+                    b.Property<long?>("VehicleId")
                         .HasColumnType("bigint")
                         .HasColumnName("vehicle_id");
 
                     b.HasKey("VehicleMaintenanceRecordId");
+
+                    b.HasIndex("ImplementAssetId");
 
                     b.HasIndex("MaintenanceTypeId");
 
@@ -5465,6 +5519,12 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("TRAMSAPI.Domain.Entities.Role", "Role")
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("TRAMSAPI.Domain.Entities.SalaryConfig", "SalaryConfig")
                         .WithMany()
                         .HasForeignKey("SalaryConfigId")
@@ -5477,6 +5537,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("JobVehicleLog");
+
+                    b.Navigation("Role");
 
                     b.Navigation("SalaryConfig");
 
@@ -5605,6 +5667,12 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ImplementAssetId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("TRAMSAPI.Domain.Entities.Role", "Role")
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("TRAMSAPI.Domain.Entities.User", "User")
                         .WithMany("SalaryConfigs")
                         .HasForeignKey("UserId")
@@ -5621,6 +5689,8 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("ImplementAsset");
+
+                    b.Navigation("Role");
 
                     b.Navigation("User");
 
@@ -5724,6 +5794,11 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("TRAMSAPI.Domain.Entities.VehicleMaintenanceRecord", b =>
                 {
+                    b.HasOne("TRAMSAPI.Domain.Entities.ImplementAsset", "ImplementAsset")
+                        .WithMany()
+                        .HasForeignKey("ImplementAssetId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TRAMSAPI.Domain.Entities.MaintenanceType", "MaintenanceType")
                         .WithMany("MaintenanceRecords")
                         .HasForeignKey("MaintenanceTypeId")
@@ -5733,8 +5808,9 @@ namespace TRAMSAPI.Infrastructure.Persistence.Migrations
                     b.HasOne("TRAMSAPI.Domain.Entities.Vehicle", "Vehicle")
                         .WithMany("MaintenanceRecords")
                         .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("ImplementAsset");
 
                     b.Navigation("MaintenanceType");
 
