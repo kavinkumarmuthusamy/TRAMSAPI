@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using TRAMSAPI.Application.DTOs.Common;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.DTOs.VehicleMaintenanceRecords;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Domain.Entities;
@@ -12,12 +13,15 @@ namespace TRAMSAPI.Application.Services;
 public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceRecordService
 {
     private readonly IVehicleMaintenanceRecordRepository _repository;
+    private readonly ICloudinaryService _cloudinary;
 
     public VehicleMaintenanceRecordService(
         IVehicleMaintenanceRecordRepository repository,
+        ICloudinaryService cloudinary,
         ILogger<VehicleMaintenanceRecordService> logger) : base(logger)
     {
         _repository = repository;
+        _cloudinary = cloudinary;
     }
 
     public async Task<ServiceResult<PagedResultDto<VehicleMaintenanceRecordDto>>> GetAllAsync(
@@ -96,8 +100,10 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
 
     public async Task<ServiceResult<VehicleMaintenanceRecordDto>> CreateAsync(
         CreateVehicleMaintenanceRecordRequest request,
+        FileUploadInput? invoiceFile = null,
         CancellationToken cancellationToken = default)
     {
+        var uploadedUrls = new List<string>();
         try
         {
             var validationError = await ValidateRecordAsync(
@@ -114,6 +120,9 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
                 return ServiceResult<VehicleMaintenanceRecordDto>.BadRequest(validationError);
             }
 
+            var invoiceUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
+                _cloudinary, invoiceFile, request.InvoiceUrl, request.TenantId, "maintenance", uploadedUrls, cancellationToken);
+
             var entity = new VehicleMaintenanceRecord
             {
                 TenantId = request.TenantId,
@@ -124,6 +133,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
                 ServiceReading = request.ServiceReading,
                 ServicePerformedBy = NormalizeOptional(request.ServicePerformedBy),
                 ServiceProviderName = NormalizeOptional(request.ServiceProviderName),
+                InvoiceUrl = invoiceUrl,
                 Description = NormalizeOptional(request.Description),
                 NextServiceReading = request.NextServiceReading,
                 CreatedAt = DateTime.UtcNow,
@@ -138,6 +148,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         }
         catch (Exception ex)
         {
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, cancellationToken);
             return HandleException<VehicleMaintenanceRecordDto>(
                 ex,
                 "creating vehicle maintenance record",
@@ -148,8 +159,11 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
     public async Task<ServiceResult<VehicleMaintenanceRecordDto>> UpdateAsync(
         long id,
         UpdateVehicleMaintenanceRecordRequest request,
+        FileUploadInput? invoiceFile = null,
         CancellationToken cancellationToken = default)
     {
+        var uploadedUrls = new List<string>();
+        var urlsToDeleteOnSuccess = new List<string>();
         try
         {
             var entity = await _repository.GetByIdAsync(id, trackChanges: true, cancellationToken);
@@ -173,6 +187,8 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
                 return ServiceResult<VehicleMaintenanceRecordDto>.BadRequest(validationError);
             }
 
+            entity.InvoiceUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
+                _cloudinary, invoiceFile, request.InvoiceUrl, entity.InvoiceUrl, entity.TenantId, "maintenance", uploadedUrls, urlsToDeleteOnSuccess, cancellationToken);
             entity.VehicleId = request.VehicleId;
             entity.ImplementAssetId = request.VehicleId.HasValue ? null : request.ImplementAssetId;
             entity.MaintenanceTypeId = request.MaintenanceTypeId;
@@ -184,6 +200,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             entity.NextServiceReading = request.NextServiceReading;
 
             await _repository.UpdateAsync(entity, cancellationToken);
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, cancellationToken);
 
             var updated = await _repository.GetByIdAsync(id, trackChanges: false, cancellationToken) ?? entity;
             return ServiceResult<VehicleMaintenanceRecordDto>.Ok(
@@ -192,6 +209,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         }
         catch (Exception ex)
         {
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, cancellationToken);
             return HandleException<VehicleMaintenanceRecordDto>(
                 ex,
                 $"updating vehicle maintenance record {id}",
@@ -280,7 +298,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         return null;
     }
 
-    private static VehicleMaintenanceRecordDto MapToDto(VehicleMaintenanceRecord entity) => new()
+    private VehicleMaintenanceRecordDto MapToDto(VehicleMaintenanceRecord entity) => new()
     {
         VehicleMaintenanceRecordId = entity.VehicleMaintenanceRecordId,
         TenantId = entity.TenantId,
@@ -295,6 +313,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         ServiceReading = entity.ServiceReading,
         ServicePerformedBy = entity.ServicePerformedBy,
         ServiceProviderName = entity.ServiceProviderName,
+        InvoiceUrl = _cloudinary.GetAccessibleUrl(entity.InvoiceUrl),
         Description = entity.Description,
         NextServiceReading = entity.NextServiceReading,
         CreatedAt = entity.CreatedAt,

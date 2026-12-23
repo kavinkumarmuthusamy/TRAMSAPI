@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Identity;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Domain.Entities;
 
@@ -12,12 +13,18 @@ public class TenantService : BaseService, ITenantService
 {
     private readonly IIdentityRepository _repo;
     private readonly ICurrentUser _currentUser;
+    private readonly ICloudinaryService _cloudinary;
 
-    public TenantService(IIdentityRepository repo, ICurrentUser currentUser, ILogger<TenantService> logger)
+    public TenantService(
+        IIdentityRepository repo,
+        ICurrentUser currentUser,
+        ICloudinaryService cloudinary,
+        ILogger<TenantService> logger)
         : base(logger)
     {
         _repo = repo;
         _currentUser = currentUser;
+        _cloudinary = cloudinary;
     }
 
     public Task<ServiceResult<PagedResultDto<TenantDto>>> GetAllAsync(PaginationFilterDto filter, CancellationToken ct = default) =>
@@ -41,24 +48,38 @@ public class TenantService : BaseService, ITenantService
                 : ServiceResult<TenantDto>.Ok(MapTenant(tenant));
         }, $"retrieving tenant {id}");
 
-    public Task<ServiceResult<TenantDto>> CreateAsync(CreateTenantRequest request, long actorUserId, CancellationToken ct = default) =>
+    public Task<ServiceResult<TenantDto>> CreateAsync(CreateTenantRequest request, long actorUserId, FileUploadInput? logoFile = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var entity = new TenantMaster
+            var uploadedUrls = new List<string>();
+            try
             {
-                BusinessName = request.BusinessName.Trim(),
-                CompanyEmail = NormalizeOptional(request.CompanyEmail)?.ToLowerInvariant(),
-                CompanyPhoneNo = NormalizeOptional(request.CompanyPhoneNo),
-                IsActive = request.IsActive,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = actorUserId
-            };
+                var scopeTenantId = _currentUser.TenantId ?? 0;
+                var logoUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
+                    _cloudinary, logoFile, request.LogoUrl, scopeTenantId, "tenants", uploadedUrls, ct);
 
-            var created = await _repo.AddTenantAsync(entity, ct);
-            return ServiceResult<TenantDto>.Created(MapTenant(created), "Tenant created successfully.");
+                var entity = new TenantMaster
+                {
+                    BusinessName = request.BusinessName.Trim(),
+                    CompanyEmail = NormalizeOptional(request.CompanyEmail)?.ToLowerInvariant(),
+                    CompanyPhoneNo = NormalizeOptional(request.CompanyPhoneNo),
+                    LogoUrl = logoUrl,
+                    IsActive = request.IsActive,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = actorUserId
+                };
+
+                var created = await _repo.AddTenantAsync(entity, ct);
+                return ServiceResult<TenantDto>.Created(MapTenant(created), "Tenant created successfully.");
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
         }, "creating tenant");
 
-    public Task<ServiceResult<TenantDto>> UpdateAsync(long id, UpdateTenantRequest request, long actorUserId, CancellationToken ct = default) =>
+    public Task<ServiceResult<TenantDto>> UpdateAsync(long id, UpdateTenantRequest request, long actorUserId, FileUploadInput? logoFile = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             if (!_currentUser.IsInRole("Developer") && _currentUser.TenantId != id)
@@ -68,14 +89,28 @@ public class TenantService : BaseService, ITenantService
             if (tenant == null)
                 return ServiceResult<TenantDto>.NotFound($"Tenant {id} not found.");
 
-            tenant.BusinessName = request.BusinessName.Trim();
-            tenant.CompanyEmail = NormalizeOptional(request.CompanyEmail)?.ToLowerInvariant();
-            tenant.CompanyPhoneNo = NormalizeOptional(request.CompanyPhoneNo);
-            tenant.IsActive = request.IsActive;
-            tenant.UpdatedAt = DateTime.UtcNow;
-            tenant.UpdatedBy = actorUserId;
+            var uploadedUrls = new List<string>();
+            var urlsToDeleteOnSuccess = new List<string>();
+            try
+            {
+                tenant.LogoUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
+                    _cloudinary, logoFile, request.LogoUrl, tenant.LogoUrl, id, "tenants", uploadedUrls, urlsToDeleteOnSuccess, ct);
+                tenant.BusinessName = request.BusinessName.Trim();
+                tenant.CompanyEmail = NormalizeOptional(request.CompanyEmail)?.ToLowerInvariant();
+                tenant.CompanyPhoneNo = NormalizeOptional(request.CompanyPhoneNo);
+                tenant.IsActive = request.IsActive;
+                tenant.UpdatedAt = DateTime.UtcNow;
+                tenant.UpdatedBy = actorUserId;
 
-            await _repo.UpdateTenantAsync(tenant, ct);
+                await _repo.UpdateTenantAsync(tenant, ct);
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
+
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, ct);
             return ServiceResult<TenantDto>.Ok(MapTenant(tenant), "Tenant updated successfully.");
         }, $"updating tenant {id}");
 
@@ -103,6 +138,7 @@ public class TenantService : BaseService, ITenantService
         TenantCode = t.TenantCode,
         CompanyEmail = t.CompanyEmail,
         CompanyPhoneNo = t.CompanyPhoneNo,
+        LogoUrl = t.LogoUrl,
         IsActive = t.IsActive,
         CreatedAt = t.CreatedAt,
         CreatedBy = t.CreatedBy,
@@ -115,13 +151,20 @@ public class UserService : BaseService, IUserService
     private readonly IIdentityRepository _repo;
     private readonly ICurrentUser _currentUser;
     private readonly IMemoryCache _memoryCache;
+    private readonly ICloudinaryService _cloudinary;
 
-    public UserService(IIdentityRepository repo, ICurrentUser currentUser, IMemoryCache memoryCache, ILogger<UserService> logger)
+    public UserService(
+        IIdentityRepository repo,
+        ICurrentUser currentUser,
+        IMemoryCache memoryCache,
+        ICloudinaryService cloudinary,
+        ILogger<UserService> logger)
         : base(logger)
     {
         _repo = repo;
         _currentUser = currentUser;
         _memoryCache = memoryCache;
+        _cloudinary = cloudinary;
     }
 
     public Task<ServiceResult<PagedResultDto<UserDto>>> GetAllAsync(long tenantId, UserFilterDto filter, CancellationToken ct = default) =>
@@ -141,27 +184,12 @@ public class UserService : BaseService, IUserService
                 : ServiceResult<UserDto>.Ok(MapUser(user));
         }, $"retrieving user {id}");
 
-    public Task<ServiceResult<UserDto>> CreateAsync(long tenantId, long actorUserId, CreateUserRequest request, CancellationToken ct = default) =>
+    public Task<ServiceResult<UserDto>> CreateAsync(long tenantId, long actorUserId, CreateUserRequest request, FileUploadInput? profileImageFile = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             var email = request.Email.Trim().ToLowerInvariant();
             if (await _repo.UserEmailExistsAsync(email, ct: ct))
                 return ServiceResult<UserDto>.Conflict($"Email '{email}' is already registered.");
-
-            var user = new User
-            {
-                TenantId = tenantId,
-                Name = request.Name.Trim(),
-                Email = email,
-                PhoneNo = request.PhoneNo.Trim(),
-                AlternatePhoneNo = NormalizeOptional(request.AlternatePhoneNo),
-                Address = NormalizeOptional(request.Address),
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
-                IsSystemUser = false,
-                IsActive = request.IsActive,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = actorUserId
-            };
 
             var (includeSystemRoles, includeDeveloperRole) = await RoleVisibilityHelper.ResolveAsync(_repo, _currentUser, _memoryCache, ct);
             if (request.RoleIds is { Count: > 0 })
@@ -172,11 +200,39 @@ public class UserService : BaseService, IUserService
                     return roleError;
             }
 
-            var created = await _repo.AddUserAsync(user, request.RoleIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
-            return ServiceResult<UserDto>.Created(MapUser(created), "User created successfully.");
+            var uploadedUrls = new List<string>();
+            try
+            {
+                var profileImageUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
+                    _cloudinary, profileImageFile, request.ProfileImageUrl, tenantId, "users", uploadedUrls, ct);
+
+                var user = new User
+                {
+                    TenantId = tenantId,
+                    Name = request.Name.Trim(),
+                    Email = email,
+                    PhoneNo = request.PhoneNo.Trim(),
+                    AlternatePhoneNo = NormalizeOptional(request.AlternatePhoneNo),
+                    Address = NormalizeOptional(request.Address),
+                    ProfileImageUrl = profileImageUrl,
+                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+                    IsSystemUser = false,
+                    IsActive = request.IsActive,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = actorUserId
+                };
+
+                var created = await _repo.AddUserAsync(user, request.RoleIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
+                return ServiceResult<UserDto>.Created(MapUser(created), "User created successfully.");
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
         }, "creating user");
 
-    public Task<ServiceResult<UserDto>> UpdateAsync(long tenantId, long id, long actorUserId, UpdateUserRequest request, CancellationToken ct = default) =>
+    public Task<ServiceResult<UserDto>> UpdateAsync(long tenantId, long id, long actorUserId, UpdateUserRequest request, FileUploadInput? profileImageFile = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             var user = await _repo.GetUserByIdAsync(tenantId, id, ct);
@@ -187,20 +243,6 @@ public class UserService : BaseService, IUserService
             if (await _repo.UserEmailExistsAsync(email, excludeUserId: id, ct: ct))
                 return ServiceResult<UserDto>.Conflict($"Email '{email}' is already used by another user.");
 
-            user.Name = request.Name.Trim();
-            user.Email = email;
-            user.PhoneNo = request.PhoneNo.Trim();
-            user.AlternatePhoneNo = NormalizeOptional(request.AlternatePhoneNo);
-            user.Address = NormalizeOptional(request.Address);
-            user.IsActive = request.IsActive;
-            user.UpdatedAt = DateTime.UtcNow;
-            user.UpdatedBy = actorUserId;
-
-            if (!string.IsNullOrWhiteSpace(request.NewPassword))
-            {
-                user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
-            }
-
             var (includeSystemRoles, includeDeveloperRole) = await RoleVisibilityHelper.ResolveAsync(_repo, _currentUser, _memoryCache, ct);
             if (request.RoleIds is { Count: > 0 })
             {
@@ -210,7 +252,35 @@ public class UserService : BaseService, IUserService
                     return roleError;
             }
 
-            await _repo.UpdateUserAsync(user, request.RoleIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
+            var uploadedUrls = new List<string>();
+            var urlsToDeleteOnSuccess = new List<string>();
+            try
+            {
+                user.ProfileImageUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
+                    _cloudinary, profileImageFile, request.ProfileImageUrl, user.ProfileImageUrl, tenantId, "users", uploadedUrls, urlsToDeleteOnSuccess, ct);
+                user.Name = request.Name.Trim();
+                user.Email = email;
+                user.PhoneNo = request.PhoneNo.Trim();
+                user.AlternatePhoneNo = NormalizeOptional(request.AlternatePhoneNo);
+                user.Address = NormalizeOptional(request.Address);
+                user.IsActive = request.IsActive;
+                user.UpdatedAt = DateTime.UtcNow;
+                user.UpdatedBy = actorUserId;
+
+                if (!string.IsNullOrWhiteSpace(request.NewPassword))
+                {
+                    user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
+                }
+
+                await _repo.UpdateUserAsync(user, request.RoleIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
+
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, ct);
             _memoryCache.Remove(CacheKeys.ActiveUserStatus(id));
             _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, id));
             _memoryCache.Remove(CacheKeys.UserHasSystemRole(id));
@@ -245,6 +315,7 @@ public class UserService : BaseService, IUserService
         PhoneNo = u.PhoneNo,
         AlternatePhoneNo = u.AlternatePhoneNo,
         Address = u.Address,
+        ProfileImageUrl = u.ProfileImageUrl,
         IsSystemUser = u.IsSystemUser,
         IsActive = u.IsActive,
         CreatedAt = u.CreatedAt,
@@ -607,10 +678,12 @@ public class UserRoleService : BaseService, IUserRoleService
 public class DriverService : BaseService, IDriverService
 {
     private readonly IIdentityRepository _repo;
+    private readonly ICloudinaryService _cloudinary;
 
-    public DriverService(IIdentityRepository repo, ILogger<DriverService> logger) : base(logger)
+    public DriverService(IIdentityRepository repo, ICloudinaryService cloudinary, ILogger<DriverService> logger) : base(logger)
     {
         _repo = repo;
+        _cloudinary = cloudinary;
     }
 
     public Task<ServiceResult<PagedResultDto<DriverOperatorDto>>> GetAllAsync(long tenantId, DriverFilterDto filter, CancellationToken ct = default) =>
@@ -630,7 +703,7 @@ public class DriverService : BaseService, IDriverService
                 : ServiceResult<DriverOperatorDto>.Ok(MapDriver(entity));
         }, $"retrieving driver {id}");
 
-    public Task<ServiceResult<DriverOperatorDto>> CreateAsync(long tenantId, long actorUserId, CreateDriverOperatorRequest request, CancellationToken ct = default) =>
+    public Task<ServiceResult<DriverOperatorDto>> CreateAsync(long tenantId, long actorUserId, CreateDriverOperatorRequest request, DriverMediaFiles? files = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             var user = await _repo.GetUserByIdAsync(tenantId, request.UserId, ct);
@@ -640,37 +713,69 @@ public class DriverService : BaseService, IDriverService
             if (await _repo.DriverExistsForUserAsync(tenantId, request.UserId, ct: ct))
                 return ServiceResult<DriverOperatorDto>.Conflict($"User '{user.Name}' already has a driver profile.");
 
-            var entity = new DriverOperatorDetail
+            var uploadedUrls = new List<string>();
+            try
             {
-                TenantId = tenantId,
-                UserId = request.UserId,
-                LicenseNo = NormalizeOptional(request.LicenseNo),
-                LicenseExpiryDate = request.LicenseExpiryDate,
-                ExperienceYears = request.ExperienceYears,
-                Specialization = NormalizeOptional(request.Specialization),
-                IsActive = request.IsActive,
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = actorUserId
-            };
+                var frontUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
+                    _cloudinary, files?.LicenseFront, request.LicenseFrontUrl, tenantId, "drivers", uploadedUrls, ct);
+                var backUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
+                    _cloudinary, files?.LicenseBack, request.LicenseBackUrl, tenantId, "drivers", uploadedUrls, ct);
 
-            var created = await _repo.AddDriverAsync(entity, ct);
-            return ServiceResult<DriverOperatorDto>.Created(MapDriver(created), "Driver profile created successfully.");
+                var entity = new DriverOperatorDetail
+                {
+                    TenantId = tenantId,
+                    UserId = request.UserId,
+                    LicenseNo = NormalizeOptional(request.LicenseNo),
+                    LicenseExpiryDate = request.LicenseExpiryDate,
+                    LicenseFrontUrl = frontUrl,
+                    LicenseBackUrl = backUrl,
+                    ExperienceYears = request.ExperienceYears,
+                    Specialization = NormalizeOptional(request.Specialization),
+                    IsActive = request.IsActive,
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = actorUserId
+                };
+
+                var created = await _repo.AddDriverAsync(entity, ct);
+                return ServiceResult<DriverOperatorDto>.Created(MapDriver(created), "Driver profile created successfully.");
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
         }, "creating driver profile");
 
-    public Task<ServiceResult<DriverOperatorDto>> UpdateAsync(long tenantId, long id, UpdateDriverOperatorRequest request, CancellationToken ct = default) =>
+    public Task<ServiceResult<DriverOperatorDto>> UpdateAsync(long tenantId, long id, UpdateDriverOperatorRequest request, DriverMediaFiles? files = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             var entity = await _repo.GetDriverByIdAsync(tenantId, id, ct);
             if (entity == null)
                 return ServiceResult<DriverOperatorDto>.NotFound($"Driver profile {id} not found.");
 
-            entity.LicenseNo = NormalizeOptional(request.LicenseNo);
-            entity.LicenseExpiryDate = request.LicenseExpiryDate;
-            entity.ExperienceYears = request.ExperienceYears;
-            entity.Specialization = NormalizeOptional(request.Specialization);
-            entity.IsActive = request.IsActive;
+            var uploadedUrls = new List<string>();
+            var urlsToDeleteOnSuccess = new List<string>();
+            try
+            {
+                entity.LicenseFrontUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
+                    _cloudinary, files?.LicenseFront, request.LicenseFrontUrl, entity.LicenseFrontUrl, tenantId, "drivers", uploadedUrls, urlsToDeleteOnSuccess, ct);
+                entity.LicenseBackUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
+                    _cloudinary, files?.LicenseBack, request.LicenseBackUrl, entity.LicenseBackUrl, tenantId, "drivers", uploadedUrls, urlsToDeleteOnSuccess, ct);
+                entity.LicenseNo = NormalizeOptional(request.LicenseNo);
+                entity.LicenseExpiryDate = request.LicenseExpiryDate;
+                entity.ExperienceYears = request.ExperienceYears;
+                entity.Specialization = NormalizeOptional(request.Specialization);
+                entity.IsActive = request.IsActive;
 
-            await _repo.UpdateDriverAsync(entity, ct);
+                await _repo.UpdateDriverAsync(entity, ct);
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
+
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, ct);
             return ServiceResult<DriverOperatorDto>.Ok(MapDriver(entity), "Driver profile updated successfully.");
         }, $"updating driver profile {id}");
 
@@ -687,7 +792,7 @@ public class DriverService : BaseService, IDriverService
             return ServiceResult<bool>.Ok(true, "Driver profile deleted successfully.");
         }, $"deleting driver profile {id}");
 
-    private static DriverOperatorDto MapDriver(DriverOperatorDetail d) => new()
+    private DriverOperatorDto MapDriver(DriverOperatorDetail d) => new()
     {
         DriverOperatorId = d.DriverOperatorId,
         TenantId = d.TenantId,
@@ -697,6 +802,8 @@ public class DriverService : BaseService, IDriverService
         DriverPhone = d.User?.PhoneNo,
         LicenseNo = d.LicenseNo,
         LicenseExpiryDate = d.LicenseExpiryDate,
+        LicenseFrontUrl = _cloudinary.GetAccessibleUrl(d.LicenseFrontUrl),
+        LicenseBackUrl = _cloudinary.GetAccessibleUrl(d.LicenseBackUrl),
         ExperienceYears = d.ExperienceYears,
         Specialization = d.Specialization,
         IsActive = d.IsActive,

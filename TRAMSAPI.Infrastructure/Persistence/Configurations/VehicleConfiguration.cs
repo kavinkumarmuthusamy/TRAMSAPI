@@ -76,6 +76,22 @@ public class VehicleConfiguration : IEntityTypeConfiguration<Vehicle>
                .HasColumnName("image_url")
                .HasMaxLength(500);
 
+        builder.Property(e => e.RcBookUrl)
+               .HasColumnName("rc_book_url")
+               .HasMaxLength(500);
+
+        builder.Property(e => e.InsuranceUrl)
+               .HasColumnName("insurance_url")
+               .HasMaxLength(500);
+
+        builder.Property(e => e.FitnessCertUrl)
+               .HasColumnName("fitness_cert_url")
+               .HasMaxLength(500);
+
+        builder.Property(e => e.PermitUrl)
+               .HasColumnName("permit_url")
+               .HasMaxLength(500);
+
         builder.Property(e => e.Description)
                .HasColumnName("description")
                .HasMaxLength(500);

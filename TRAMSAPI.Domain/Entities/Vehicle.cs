@@ -21,6 +21,10 @@ public class Vehicle : ISoftDeletable
     public OwnerShipType OwnershipType { get; set; }
     public Status VehicleStatus { get; set; }  // Available, Assigned, Maintenance, Inactive
     public string? ImageUrl { get; set; }
+    public string? RcBookUrl { get; set; }
+    public string? InsuranceUrl { get; set; }
+    public string? FitnessCertUrl { get; set; }
+    public string? PermitUrl { get; set; }
     public string? Description { get; set; }
     public bool IsDelete { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

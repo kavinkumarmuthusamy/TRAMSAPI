@@ -37,6 +37,10 @@ public class TenantMasterConfiguration : IEntityTypeConfiguration<TenantMaster>
                .HasColumnName("company_phone_no")
                .HasMaxLength(20);
 
+        builder.Property(e => e.LogoUrl)
+               .HasColumnName("logo_url")
+               .HasMaxLength(500);
+
         builder.Property(e => e.IsActive)
                .HasColumnName("is_active")
                .HasDefaultValue(true);

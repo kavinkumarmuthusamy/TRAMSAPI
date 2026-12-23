@@ -1,5 +1,6 @@
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Identity;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Domain.Entities;
 
 namespace TRAMSAPI.Application.Interfaces;
@@ -51,8 +52,8 @@ public interface ITenantService
 {
     Task<ServiceResult<PagedResultDto<TenantDto>>> GetAllAsync(PaginationFilterDto filter, CancellationToken ct = default);
     Task<ServiceResult<TenantDto>> GetByIdAsync(long id, CancellationToken ct = default);
-    Task<ServiceResult<TenantDto>> CreateAsync(CreateTenantRequest request, long actorUserId, CancellationToken ct = default);
-    Task<ServiceResult<TenantDto>> UpdateAsync(long id, UpdateTenantRequest request, long actorUserId, CancellationToken ct = default);
+    Task<ServiceResult<TenantDto>> CreateAsync(CreateTenantRequest request, long actorUserId, FileUploadInput? logoFile = null, CancellationToken ct = default);
+    Task<ServiceResult<TenantDto>> UpdateAsync(long id, UpdateTenantRequest request, long actorUserId, FileUploadInput? logoFile = null, CancellationToken ct = default);
     Task<ServiceResult<bool>> DeleteAsync(long id, CancellationToken ct = default);
 }
 
@@ -60,8 +61,8 @@ public interface IUserService
 {
     Task<ServiceResult<PagedResultDto<UserDto>>> GetAllAsync(long tenantId, UserFilterDto filter, CancellationToken ct = default);
     Task<ServiceResult<UserDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default);
-    Task<ServiceResult<UserDto>> CreateAsync(long tenantId, long actorUserId, CreateUserRequest request, CancellationToken ct = default);
-    Task<ServiceResult<UserDto>> UpdateAsync(long tenantId, long id, long actorUserId, UpdateUserRequest request, CancellationToken ct = default);
+    Task<ServiceResult<UserDto>> CreateAsync(long tenantId, long actorUserId, CreateUserRequest request, FileUploadInput? profileImageFile = null, CancellationToken ct = default);
+    Task<ServiceResult<UserDto>> UpdateAsync(long tenantId, long id, long actorUserId, UpdateUserRequest request, FileUploadInput? profileImageFile = null, CancellationToken ct = default);
     Task<ServiceResult<bool>> DeleteAsync(long tenantId, long id, CancellationToken ct = default);
 }
 
@@ -88,7 +89,7 @@ public interface IDriverService
 {
     Task<ServiceResult<PagedResultDto<DriverOperatorDto>>> GetAllAsync(long tenantId, DriverFilterDto filter, CancellationToken ct = default);
     Task<ServiceResult<DriverOperatorDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default);
-    Task<ServiceResult<DriverOperatorDto>> CreateAsync(long tenantId, long actorUserId, CreateDriverOperatorRequest request, CancellationToken ct = default);
-    Task<ServiceResult<DriverOperatorDto>> UpdateAsync(long tenantId, long id, UpdateDriverOperatorRequest request, CancellationToken ct = default);
+    Task<ServiceResult<DriverOperatorDto>> CreateAsync(long tenantId, long actorUserId, CreateDriverOperatorRequest request, DriverMediaFiles? files = null, CancellationToken ct = default);
+    Task<ServiceResult<DriverOperatorDto>> UpdateAsync(long tenantId, long id, UpdateDriverOperatorRequest request, DriverMediaFiles? files = null, CancellationToken ct = default);
     Task<ServiceResult<bool>> DeleteAsync(long tenantId, long id, CancellationToken ct = default);
 }

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using TRAMSAPI.Application.DTOs.Common;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.DTOs.VehicleMaintenanceRecords;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Web.Common;
@@ -58,8 +59,50 @@ public class VehicleMaintenanceRecordsController : ApiControllerBase
     }
 
     [HttpPost]
-    public async Task<IActionResult> Create(
+    [Consumes("application/json")]
+    [ApiExplorerSettings(IgnoreApi = true)]
+    public Task<IActionResult> CreateJson(
         [FromBody] CreateVehicleMaintenanceRecordRequest request,
+        CancellationToken cancellationToken = default) =>
+        CreateCoreAsync(request, null, cancellationToken);
+
+    [HttpPost]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(12 * 1024 * 1024)]
+    public async Task<IActionResult> Create(
+        [FromForm] CreateVehicleMaintenanceRecordRequest request,
+        IFormFile? invoiceFile = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var uploads = new OpenedUploadScope();
+        return await CreateCoreAsync(request, uploads.Track(invoiceFile), cancellationToken);
+    }
+
+    [HttpPut("{id:long}")]
+    [Consumes("application/json")]
+    [ApiExplorerSettings(IgnoreApi = true)]
+    public Task<IActionResult> UpdateJson(
+        long id,
+        [FromBody] UpdateVehicleMaintenanceRecordRequest request,
+        CancellationToken cancellationToken = default) =>
+        UpdateCoreAsync(id, request, null, cancellationToken);
+
+    [HttpPut("{id:long}")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(12 * 1024 * 1024)]
+    public async Task<IActionResult> Update(
+        long id,
+        [FromForm] UpdateVehicleMaintenanceRecordRequest request,
+        IFormFile? invoiceFile = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var uploads = new OpenedUploadScope();
+        return await UpdateCoreAsync(id, request, uploads.Track(invoiceFile), cancellationToken);
+    }
+
+    private async Task<IActionResult> CreateCoreAsync(
+        CreateVehicleMaintenanceRecordRequest request,
+        FileUploadInput? invoiceFile,
         CancellationToken cancellationToken)
     {
         if (!TryResolveTenantAndUser(request.TenantId, out var resolvedTenantId, out var resolvedUserId, out var error))
@@ -68,24 +111,24 @@ public class VehicleMaintenanceRecordsController : ApiControllerBase
         request.TenantId = resolvedTenantId;
         request.CreatedBy = resolvedUserId;
 
-        var result = await _recordService.CreateAsync(request, cancellationToken);
+        var result = await _recordService.CreateAsync(request, invoiceFile, cancellationToken);
         return CreatedFromServiceResult(
             result,
             nameof(GetById),
             new { id = result.Response.Data?.VehicleMaintenanceRecordId });
     }
 
-    [HttpPut("{id:long}")]
-    public async Task<IActionResult> Update(
+    private async Task<IActionResult> UpdateCoreAsync(
         long id,
-        [FromBody] UpdateVehicleMaintenanceRecordRequest request,
+        UpdateVehicleMaintenanceRecordRequest request,
+        FileUploadInput? invoiceFile,
         CancellationToken cancellationToken)
     {
         var existing = await _recordService.GetByIdAsync(id, cancellationToken);
         if (existing.Response.Data != null && !TryResolveTenantId(existing.Response.Data.TenantId, out _, out var error))
             return error!;
 
-        var result = await _recordService.UpdateAsync(id, request, cancellationToken);
+        var result = await _recordService.UpdateAsync(id, request, invoiceFile, cancellationToken);
         return FromServiceResult(result);
     }
 

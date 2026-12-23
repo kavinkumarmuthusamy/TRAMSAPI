@@ -243,7 +243,7 @@ app.UseStatusCodePages(async statusContext =>
         StatusCodes.Status404NotFound => "The requested API endpoint could not be found.",
         StatusCodes.Status405MethodNotAllowed => "This HTTP method is not supported for the requested endpoint.",
         StatusCodes.Status408RequestTimeout => "The request timed out before completing. Please try again.",
-        StatusCodes.Status415UnsupportedMediaType => "Unsupported media type. Please send JSON formatted data.",
+        StatusCodes.Status415UnsupportedMediaType => "Unsupported media type. Please send JSON or multipart/form-data.",
         _ => "Unable to process your request right now. Please try again."
     };
 

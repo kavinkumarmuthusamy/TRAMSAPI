@@ -12,6 +12,7 @@ public class LoginResponseDto
     public string Name { get; set; } = string.Empty;
     public string? Email { get; set; }
     public string PhoneNo { get; set; } = string.Empty;
+    public string? ProfileImageUrl { get; set; }
     public bool IsSystemUser { get; set; }
     public bool IsActive { get; set; }
     public List<string> Roles { get; set; } = new();
@@ -45,6 +46,7 @@ public class CurrentUserProfileDto
     public string PhoneNo { get; set; } = string.Empty;
     public string? AlternatePhoneNo { get; set; }
     public string? Address { get; set; }
+    public string? ProfileImageUrl { get; set; }
     public bool IsSystemUser { get; set; }
     public bool IsActive { get; set; }
     public List<string> Roles { get; set; } = new();

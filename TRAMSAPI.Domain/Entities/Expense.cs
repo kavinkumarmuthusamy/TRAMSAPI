@@ -17,6 +17,7 @@ public class Expense : ISoftDeletable
     public string PaymentMode { get; set; } = string.Empty;
     public string? VendorName { get; set; }
     public string? BillNumber { get; set; }
+    public string? BillImageUrl { get; set; }
     public string? Description { get; set; }
     public bool IsDelete { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

@@ -19,6 +19,7 @@ public class VehicleMaintenanceRecordDto
     public decimal? ServiceReading { get; set; }
     public string? ServicePerformedBy { get; set; }
     public string? ServiceProviderName { get; set; }
+    public string? InvoiceUrl { get; set; }
     public string? Description { get; set; }
     public decimal? NextServiceReading { get; set; }
 
@@ -51,6 +52,9 @@ public class CreateVehicleMaintenanceRecordRequest
     [MaxLength(150, ErrorMessage = "ServiceProviderName cannot exceed 150 characters.")]
     public string? ServiceProviderName { get; set; }
 
+    [MaxLength(500, ErrorMessage = "InvoiceUrl cannot exceed 500 characters.")]
+    public string? InvoiceUrl { get; set; }
+
     [MaxLength(500, ErrorMessage = "Description cannot exceed 500 characters.")]
     public string? Description { get; set; }
 
@@ -80,6 +84,9 @@ public class UpdateVehicleMaintenanceRecordRequest
 
     [MaxLength(150, ErrorMessage = "ServiceProviderName cannot exceed 150 characters.")]
     public string? ServiceProviderName { get; set; }
+
+    [MaxLength(500, ErrorMessage = "InvoiceUrl cannot exceed 500 characters.")]
+    public string? InvoiceUrl { get; set; }
 
     [MaxLength(500, ErrorMessage = "Description cannot exceed 500 characters.")]
     public string? Description { get; set; }

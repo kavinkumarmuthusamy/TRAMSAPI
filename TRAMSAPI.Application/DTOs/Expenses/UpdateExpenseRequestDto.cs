@@ -37,6 +37,9 @@ public class UpdateExpenseRequestDto
     [StringLength(100, ErrorMessage = "Bill number cannot exceed 100 characters.")]
     public string? BillNumber { get; set; }
 
+    [StringLength(500, ErrorMessage = "Bill image URL cannot exceed 500 characters.")]
+    public string? BillImageUrl { get; set; }
+
     [StringLength(500, ErrorMessage = "Description cannot exceed 500 characters.")]
     public string? Description { get; set; }
 }

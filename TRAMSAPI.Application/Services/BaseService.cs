@@ -61,6 +61,8 @@ public abstract class BaseService
                     403 => ServiceResult<T>.Forbidden(appEx.Message),
                     404 => ServiceResult<T>.NotFound(appEx.Message),
                     409 => ServiceResult<T>.Conflict(appEx.Message),
+                    503 => ServiceResult<T>.ServiceUnavailable(appEx.Message),
+                    502 => ServiceResult<T>.BadGateway(appEx.Message),
                     _ => ServiceResult<T>.BadRequest(appEx.Message, appEx.Errors)
                 };
 

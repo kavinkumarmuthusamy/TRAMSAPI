@@ -41,12 +41,9 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
                .HasColumnName("address")
                .HasMaxLength(255);
 
-        builder.Property(e => e.ProfileImage)
-               .HasColumnName("profile_image");
-
-        builder.Property(e => e.ProfileImageMime)
-               .HasColumnName("profile_image_mime")
-               .HasMaxLength(100);
+        builder.Property(e => e.ProfileImageUrl)
+               .HasColumnName("profile_image_url")
+               .HasMaxLength(500);
 
         builder.Property(e => e.PasswordHash)
                .HasColumnName("password_hash")

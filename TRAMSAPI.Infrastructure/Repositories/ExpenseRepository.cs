@@ -48,6 +48,7 @@ public class ExpenseRepository : IExpenseRepository
                     PaymentMode = e.PaymentMode,
                     VendorName = e.VendorName,
                     BillNumber = e.BillNumber,
+                    BillImageUrl = e.BillImageUrl,
                     Description = e.Description,
                     CreatedAt = e.CreatedAt,
                     CreatedBy = e.CreatedBy,

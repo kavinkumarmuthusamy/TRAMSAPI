@@ -15,7 +15,6 @@ public class ApplicationDbContext : DbContext
     private static readonly HashSet<string> SensitiveAuditProperties = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(User.PasswordHash),
-        nameof(User.ProfileImage),
         nameof(UserOtpVerification.OtpHash),
         nameof(AccountNumber.AccountNo)
     };

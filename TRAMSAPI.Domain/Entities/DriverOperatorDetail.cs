@@ -12,6 +12,8 @@ public class DriverOperatorDetail : ISoftDeletable
     public long UserId { get; set; }
     public string? LicenseNo { get; set; }
     public DateOnly? LicenseExpiryDate { get; set; }
+    public string? LicenseFrontUrl { get; set; }
+    public string? LicenseBackUrl { get; set; }
     public int? ExperienceYears { get; set; }
     public string? Specialization { get; set; }
     public bool IsActive { get; set; } = true;

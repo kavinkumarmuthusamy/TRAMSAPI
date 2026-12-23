@@ -1,5 +1,6 @@
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Implements;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Domain.Entities;
 
 namespace TRAMSAPI.Application.Interfaces;
@@ -39,7 +40,7 @@ public interface IImplementAssetService
     Task<ServiceResult<PagedResultDto<ImplementAssetDto>>> GetAllAsync(long tenantId, ImplementAssetFilterDto filter, CancellationToken ct = default);
     Task<ServiceResult<ImplementAssetDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default);
     Task<ServiceResult<string>> GetNextCodeAsync(long tenantId, CancellationToken ct = default);
-    Task<ServiceResult<ImplementAssetDto>> CreateAsync(long tenantId, long actorUserId, CreateImplementAssetRequest request, CancellationToken ct = default);
-    Task<ServiceResult<ImplementAssetDto>> UpdateAsync(long tenantId, long id, UpdateImplementAssetRequest request, CancellationToken ct = default);
+    Task<ServiceResult<ImplementAssetDto>> CreateAsync(long tenantId, long actorUserId, CreateImplementAssetRequest request, FileUploadInput? imageFile = null, CancellationToken ct = default);
+    Task<ServiceResult<ImplementAssetDto>> UpdateAsync(long tenantId, long id, UpdateImplementAssetRequest request, FileUploadInput? imageFile = null, CancellationToken ct = default);
     Task<ServiceResult<bool>> DeleteAsync(long tenantId, long id, CancellationToken ct = default);
 }

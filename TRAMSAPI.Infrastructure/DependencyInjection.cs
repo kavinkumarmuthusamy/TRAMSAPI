@@ -75,6 +75,7 @@ public static class DependencyInjection
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddScoped<IOtpNotificationService, EmailNotificationService>();
         services.AddScoped<ITranslationService, TranslationService>();
+        services.AddSingleton<ICloudinaryService, CloudinaryService>();
 
         // Vehicle Master Repositories
         services.AddScoped<IVehicleCategoryRepository, VehicleCategoryRepository>();

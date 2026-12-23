@@ -30,6 +30,14 @@ public class DriverOperatorDetailConfiguration : IEntityTypeConfiguration<Driver
         builder.Property(e => e.LicenseExpiryDate)
                .HasColumnName("license_expiry_date");
 
+        builder.Property(e => e.LicenseFrontUrl)
+               .HasColumnName("license_front_url")
+               .HasMaxLength(500);
+
+        builder.Property(e => e.LicenseBackUrl)
+               .HasColumnName("license_back_url")
+               .HasMaxLength(500);
+
         builder.Property(e => e.ExperienceYears)
                .HasColumnName("experience_years");
 

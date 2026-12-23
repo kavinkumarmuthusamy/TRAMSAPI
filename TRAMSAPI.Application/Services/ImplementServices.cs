@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Implements;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Domain.Entities;
 
@@ -158,12 +159,18 @@ public class ImplementAssetService : BaseService, IImplementAssetService
 
     private readonly IImplementRepository _repo;
     private readonly IMemoryCache _memoryCache;
+    private readonly ICloudinaryService _cloudinary;
 
-    public ImplementAssetService(IImplementRepository repo, IMemoryCache memoryCache, ILogger<ImplementAssetService> logger)
+    public ImplementAssetService(
+        IImplementRepository repo,
+        IMemoryCache memoryCache,
+        ICloudinaryService cloudinary,
+        ILogger<ImplementAssetService> logger)
         : base(logger)
     {
         _repo = repo;
         _memoryCache = memoryCache;
+        _cloudinary = cloudinary;
     }
 
     public Task<ServiceResult<PagedResultDto<ImplementAssetDto>>> GetAllAsync(
@@ -203,6 +210,7 @@ public class ImplementAssetService : BaseService, IImplementAssetService
         long tenantId,
         long actorUserId,
         CreateImplementAssetRequest request,
+        FileUploadInput? imageFile = null,
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
@@ -212,28 +220,41 @@ public class ImplementAssetService : BaseService, IImplementAssetService
                 return ServiceResult<ImplementAssetDto>.NotFound($"Implementation master {request.ImplementMasterId} not found.");
             }
 
-            var entity = new ImplementAsset
+            var uploadedUrls = new List<string>();
+            try
             {
-                TenantId = tenantId,
-                ImplementMasterId = request.ImplementMasterId,
-                Name = NormalizeOptional(request.Name),
-                OwnershipType = request.OwnershipType,
-                Status = request.Status,
-                ImageUrl = NormalizeOptional(request.ImageUrl),
-                Description = NormalizeOptional(request.Description),
-                CreatedAt = DateTime.UtcNow,
-                CreatedBy = actorUserId
-            };
+                var imageUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
+                    _cloudinary, imageFile, request.ImageUrl, tenantId, "implements", uploadedUrls, ct);
 
-            var created = await _repo.AddAssetAsync(entity, ct);
-            var masterNames = await _repo.GetMasterNamesAsync(tenantId, ct);
-            return ServiceResult<ImplementAssetDto>.Created(MapAsset(created, masterNames), "Implement asset created successfully.");
+                var entity = new ImplementAsset
+                {
+                    TenantId = tenantId,
+                    ImplementMasterId = request.ImplementMasterId,
+                    Name = NormalizeOptional(request.Name),
+                    OwnershipType = request.OwnershipType,
+                    Status = request.Status,
+                    ImageUrl = imageUrl,
+                    Description = NormalizeOptional(request.Description),
+                    CreatedAt = DateTime.UtcNow,
+                    CreatedBy = actorUserId
+                };
+
+                var created = await _repo.AddAssetAsync(entity, ct);
+                var masterNames = await _repo.GetMasterNamesAsync(tenantId, ct);
+                return ServiceResult<ImplementAssetDto>.Created(MapAsset(created, masterNames), "Implement asset created successfully.");
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
         }, "creating implement asset");
 
     public Task<ServiceResult<ImplementAssetDto>> UpdateAsync(
         long tenantId,
         long id,
         UpdateImplementAssetRequest request,
+        FileUploadInput? imageFile = null,
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
@@ -247,14 +268,27 @@ public class ImplementAssetService : BaseService, IImplementAssetService
                 return ServiceResult<ImplementAssetDto>.NotFound($"Implementation master {request.ImplementMasterId} not found.");
             }
 
-            entity.ImplementMasterId = request.ImplementMasterId;
-            entity.Name = NormalizeOptional(request.Name);
-            entity.OwnershipType = request.OwnershipType;
-            entity.Status = request.Status;
-            entity.ImageUrl = NormalizeOptional(request.ImageUrl);
-            entity.Description = NormalizeOptional(request.Description);
+            var uploadedUrls = new List<string>();
+            var urlsToDeleteOnSuccess = new List<string>();
+            try
+            {
+                entity.ImageUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
+                    _cloudinary, imageFile, request.ImageUrl, entity.ImageUrl, tenantId, "implements", uploadedUrls, urlsToDeleteOnSuccess, ct);
+                entity.ImplementMasterId = request.ImplementMasterId;
+                entity.Name = NormalizeOptional(request.Name);
+                entity.OwnershipType = request.OwnershipType;
+                entity.Status = request.Status;
+                entity.Description = NormalizeOptional(request.Description);
 
-            await _repo.UpdateAssetAsync(entity, ct);
+                await _repo.UpdateAssetAsync(entity, ct);
+            }
+            catch
+            {
+                await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, uploadedUrls, ct);
+                throw;
+            }
+
+            await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, ct);
             var masterNames = await _repo.GetMasterNamesAsync(tenantId, ct);
             return ServiceResult<ImplementAssetDto>.Ok(MapAsset(entity, masterNames), "Implement asset updated successfully.");
         }, $"updating implement asset {id}");
