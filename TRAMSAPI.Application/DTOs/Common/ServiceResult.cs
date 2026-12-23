@@ -64,6 +64,9 @@ public sealed class ServiceResult<T>
     public static ServiceResult<T> ServiceUnavailable(string message) =>
         new(503, ServiceErrorType.ServiceUnavailable, ApiResponse<T>.Fail(message, 503));
 
+    public static ServiceResult<T> BadGateway(string message) =>
+        new(502, ServiceErrorType.ServiceUnavailable, ApiResponse<T>.Fail(message, 502));
+
     public static ServiceResult<T> Fail(ServiceErrorType errorType, string message, IReadOnlyList<string>? errors = null)
     {
         var statusCode = MapStatusCode(errorType);

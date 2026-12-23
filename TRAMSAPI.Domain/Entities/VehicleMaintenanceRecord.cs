@@ -13,6 +13,7 @@ public class VehicleMaintenanceRecord : ISoftDeletable
     public decimal? ServiceReading { get; set; }
     public string? ServicePerformedBy { get; set; }
     public string? ServiceProviderName { get; set; }
+    public string? InvoiceUrl { get; set; }
     public string? Description { get; set; }
     public decimal? NextServiceReading { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

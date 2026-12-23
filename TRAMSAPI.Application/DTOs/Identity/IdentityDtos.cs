@@ -10,6 +10,7 @@ public class TenantDto
     public string TenantCode { get; set; } = string.Empty;
     public string? CompanyEmail { get; set; }
     public string? CompanyPhoneNo { get; set; }
+    public string? LogoUrl { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
     public long? CreatedBy { get; set; }
@@ -27,6 +28,9 @@ public class CreateTenantRequest
     [MaxLength(20)]
     public string? CompanyPhoneNo { get; set; }
 
+    [MaxLength(500)]
+    public string? LogoUrl { get; set; }
+
     public bool IsActive { get; set; } = true;
 }
 
@@ -40,6 +44,9 @@ public class UpdateTenantRequest
 
     [MaxLength(20)]
     public string? CompanyPhoneNo { get; set; }
+
+    [MaxLength(500)]
+    public string? LogoUrl { get; set; }
 
     public bool IsActive { get; set; } = true;
 }
@@ -60,6 +67,7 @@ public class UserDto
     public string PhoneNo { get; set; } = string.Empty;
     public string? AlternatePhoneNo { get; set; }
     public string? Address { get; set; }
+    public string? ProfileImageUrl { get; set; }
     public bool IsSystemUser { get; set; }
     public bool IsActive { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -91,6 +99,9 @@ public class CreateUserRequest
     [MaxLength(255)]
     public string? Address { get; set; }
 
+    [MaxLength(500)]
+    public string? ProfileImageUrl { get; set; }
+
     [Required, MinLength(8)]
     public string Password { get; set; } = string.Empty;
 
@@ -114,6 +125,9 @@ public class UpdateUserRequest
 
     [MaxLength(255)]
     public string? Address { get; set; }
+
+    [MaxLength(500)]
+    public string? ProfileImageUrl { get; set; }
 
     [MinLength(8)]
     public string? NewPassword { get; set; }
@@ -221,6 +235,8 @@ public class DriverOperatorDto
     public string? DriverPhone { get; set; }
     public string? LicenseNo { get; set; }
     public DateOnly? LicenseExpiryDate { get; set; }
+    public string? LicenseFrontUrl { get; set; }
+    public string? LicenseBackUrl { get; set; }
     public int? ExperienceYears { get; set; }
     public string? Specialization { get; set; }
     public bool IsActive { get; set; }
@@ -239,6 +255,12 @@ public class CreateDriverOperatorRequest
 
     public DateOnly? LicenseExpiryDate { get; set; }
 
+    [MaxLength(500)]
+    public string? LicenseFrontUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? LicenseBackUrl { get; set; }
+
     [Range(0, 80)]
     public int? ExperienceYears { get; set; }
 
@@ -254,6 +276,12 @@ public class UpdateDriverOperatorRequest
     public string? LicenseNo { get; set; }
 
     public DateOnly? LicenseExpiryDate { get; set; }
+
+    [MaxLength(500)]
+    public string? LicenseFrontUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? LicenseBackUrl { get; set; }
 
     [Range(0, 80)]
     public int? ExperienceYears { get; set; }

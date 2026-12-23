@@ -1,7 +1,10 @@
+using System.Data;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Domain.Common;
 using TRAMSAPI.Domain.Entities;
@@ -15,7 +18,6 @@ public class ApplicationDbContext : DbContext
     private static readonly HashSet<string> SensitiveAuditProperties = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(User.PasswordHash),
-        nameof(User.ProfileImage),
         nameof(UserOtpVerification.OtpHash),
         nameof(AccountNumber.AccountNo)
     };
@@ -387,90 +389,100 @@ public class ApplicationDbContext : DbContext
     }
 
     internal Task<string> GenerateNextTenantCodeAsync(CancellationToken ct = default) =>
-        GenerateNextCodeAsync(
+        GenerateNextCodeScalarAsync(
             scope: 1,
-            tenantId: 0,
+            tenantId: null,
             prefix: "TNT-",
-            () => TenantMasters
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(t => t.TenantCode.ToUpper().StartsWith("TNT-"))
-                .Select(t => t.TenantCode),
+            tableName: "trams.tb_trams_tenant_master",
+            columnName: "tenant_code",
+            acquireLock: true,
             ct);
 
     internal Task<string> GenerateNextJobKeyAsync(long tenantId, CancellationToken ct = default) =>
-        GenerateNextCodeAsync(
+        GenerateNextCodeScalarAsync(
             scope: 2,
-            tenantId,
+            tenantId: tenantId,
             prefix: "JOB-",
-            () => Jobs
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(j => j.TenantId == tenantId && j.JobKey.ToUpper().StartsWith("JOB-"))
-                .Select(j => j.JobKey),
+            tableName: "trams.tb_trams_job",
+            columnName: "job_key",
+            acquireLock: true,
             ct);
 
     internal Task<string> GenerateNextImplementCodeAsync(long tenantId, CancellationToken ct = default) =>
-        GenerateNextCodeAsync(
+        GenerateNextCodeScalarAsync(
             scope: 3,
-            tenantId,
+            tenantId: tenantId,
             prefix: "IMP-",
-            () => ImplementAssets
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(a => a.TenantId == tenantId && a.ImplementCode.ToUpper().StartsWith("IMP-"))
-                .Select(a => a.ImplementCode),
+            tableName: "trams.tb_trams_implement_asset",
+            columnName: "implement_code",
+            acquireLock: true,
             ct);
 
-    internal async Task<string> PreviewNextImplementCodeAsync(long tenantId, CancellationToken ct = default)
-    {
-        var existingCodes = await ImplementAssets
-            .IgnoreQueryFilters()
-            .AsNoTracking()
-            .Where(a => a.TenantId == tenantId && a.ImplementCode.ToUpper().StartsWith("IMP-"))
-            .Select(a => a.ImplementCode)
-            .ToListAsync(ct);
+    internal Task<string> PreviewNextImplementCodeAsync(long tenantId, CancellationToken ct = default) =>
+        GenerateNextCodeScalarAsync(
+            scope: 3,
+            tenantId: tenantId,
+            prefix: "IMP-",
+            tableName: "trams.tb_trams_implement_asset",
+            columnName: "implement_code",
+            acquireLock: false,
+            ct);
 
-        return FormatNextSequentialCode(existingCodes, "IMP-");
-    }
-
-    private async Task<string> GenerateNextCodeAsync(
+    private async Task<string> GenerateNextCodeScalarAsync(
         int scope,
-        long tenantId,
+        long? tenantId,
         string prefix,
-        Func<IQueryable<string>> queryFactory,
+        string tableName,
+        string columnName,
+        bool acquireLock,
         CancellationToken ct)
     {
-        // Transaction-level advisory lock serializes code allocation per entity scope and tenantId without DB table changes.
-        var lockKey = unchecked(((long)scope << 48) | (tenantId & 0x0000_FFFF_FFFF_FFFFL));
-        await Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({lockKey});", ct);
+        var scopedTenant = tenantId ?? 0;
+        var lockKey = unchecked(((long)scope << 48) | (scopedTenant & 0x0000_FFFF_FFFF_FFFFL));
+        var substrStart = prefix.Length + 1;
+        var pattern = $"^{prefix}[0-9]{{1,18}}$";
+        var whereClause = tenantId.HasValue
+            ? $"WHERE tenant_id = @tid AND {columnName} ~* @pat"
+            : $"WHERE {columnName} ~* @pat";
 
-        var existingCodes = await queryFactory().ToListAsync(ct);
-        return FormatNextSequentialCode(existingCodes, prefix);
-    }
+        var sql = acquireLock
+            ? $"WITH lock_acq AS (SELECT pg_advisory_xact_lock(@lockKey)) SELECT COALESCE(MAX(CAST(SUBSTRING({columnName} FROM {substrStart}) AS BIGINT)), 0) FROM {tableName}, lock_acq {whereClause};"
+            : $"SELECT COALESCE(MAX(CAST(SUBSTRING({columnName} FROM {substrStart}) AS BIGINT)), 0) FROM {tableName} {whereClause};";
 
-    private static string FormatNextSequentialCode(IEnumerable<string> existingCodes, string prefix)
-    {
-        long max = 0;
-        var prefixLength = prefix.Length;
-
-        foreach (var code in existingCodes)
+        var conn = Database.GetDbConnection();
+        var shouldClose = conn.State != ConnectionState.Open;
+        if (shouldClose)
         {
-            if (string.IsNullOrEmpty(code) ||
-                !code.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            // NumberStyles.None matches ASCII digits only so legacy timestamp or GUID values are skipped.
-            if (long.TryParse(code.AsSpan(prefixLength), NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) &&
-                sequence > max)
-            {
-                max = sequence;
-            }
+            await conn.OpenAsync(ct);
         }
 
-        return $"{prefix}{(max + 1).ToString("D4", CultureInfo.InvariantCulture)}";
+        try
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.Transaction = Database.CurrentTransaction?.GetDbTransaction();
+            cmd.CommandText = sql;
+
+            if (acquireLock)
+            {
+                cmd.Parameters.Add(new NpgsqlParameter("lockKey", lockKey));
+            }
+            if (tenantId.HasValue)
+            {
+                cmd.Parameters.Add(new NpgsqlParameter("tid", tenantId.Value));
+            }
+            cmd.Parameters.Add(new NpgsqlParameter("pat", pattern));
+
+            var scalar = await cmd.ExecuteScalarAsync(ct);
+            var max = scalar is null || scalar is DBNull ? 0L : Convert.ToInt64(scalar, CultureInfo.InvariantCulture);
+            return $"{prefix}{(max + 1).ToString("D4", CultureInfo.InvariantCulture)}";
+        }
+        finally
+        {
+            if (shouldClose)
+            {
+                await conn.CloseAsync();
+            }
+        }
     }
 
     private sealed class PendingAuditEntry

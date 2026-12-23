@@ -43,6 +43,18 @@ public class CreateVehicleDto
     public string? ImageUrl { get; set; }
 
     [MaxLength(500)]
+    public string? RcBookUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? InsuranceUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? FitnessCertUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? PermitUrl { get; set; }
+
+    [MaxLength(500)]
     public string? Description { get; set; }
 
     public long CreatedBy { get; set; }
@@ -86,6 +98,18 @@ public class UpdateVehicleDto
     public string? ImageUrl { get; set; }
 
     [MaxLength(500)]
+    public string? RcBookUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? InsuranceUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? FitnessCertUrl { get; set; }
+
+    [MaxLength(500)]
+    public string? PermitUrl { get; set; }
+
+    [MaxLength(500)]
     public string? Description { get; set; }
 
     public long UpdatedBy { get; set; }
@@ -114,6 +138,10 @@ public class VehicleResponseDto
     public Status VehicleStatus { get; set; }
     public string VehicleStatusLabel => VehicleStatus.ToString();
     public string? ImageUrl { get; set; }
+    public string? RcBookUrl { get; set; }
+    public string? InsuranceUrl { get; set; }
+    public string? FitnessCertUrl { get; set; }
+    public string? PermitUrl { get; set; }
     public string? Description { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }

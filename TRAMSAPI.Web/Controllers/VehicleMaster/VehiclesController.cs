@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using TRAMSAPI.Application.DTOs;
 using TRAMSAPI.Application.DTOs.Common;
+using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Web.Common;
 
@@ -18,16 +19,31 @@ public class VehiclesController : ApiControllerBase
     }
 
     [HttpPost]
-    public async Task<IActionResult> Create([FromBody] CreateVehicleDto dto)
+    [Consumes("application/json")]
+    [ApiExplorerSettings(IgnoreApi = true)]
+    public Task<IActionResult> CreateJson([FromBody] CreateVehicleDto dto) =>
+        CreateCoreAsync(dto, null);
+
+    [HttpPost]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(55 * 1024 * 1024)]
+    public async Task<IActionResult> Create(
+        [FromForm] CreateVehicleDto dto,
+        IFormFile? imageFile = null,
+        IFormFile? rcBookFile = null,
+        IFormFile? insuranceFile = null,
+        IFormFile? fitnessCertFile = null,
+        IFormFile? permitFile = null)
     {
-        if (!TryResolveTenantAndUser(dto.TenantId, out var resolvedTenantId, out var resolvedUserId, out var error))
-            return error!;
+        await using var uploads = new OpenedUploadScope();
+        var files = new VehicleMediaFiles(
+            Image: uploads.Track(imageFile),
+            RcBook: uploads.Track(rcBookFile),
+            Insurance: uploads.Track(insuranceFile),
+            FitnessCert: uploads.Track(fitnessCertFile),
+            Permit: uploads.Track(permitFile));
 
-        dto.TenantId = resolvedTenantId;
-        dto.CreatedBy = resolvedUserId;
-
-        var result = await _service.CreateAsync(dto);
-        return CreatedFromServiceResult(result, nameof(GetById), new { id = result.Data?.VehicleId, tenantId = resolvedTenantId });
+        return await CreateCoreAsync(dto, files);
     }
 
     [HttpGet]
@@ -51,13 +67,58 @@ public class VehiclesController : ApiControllerBase
     }
 
     [HttpPut("{id:long}")]
-    public async Task<IActionResult> Update(long id, [FromQuery] long? tenantId, [FromBody] UpdateVehicleDto dto)
+    [Consumes("application/json")]
+    [ApiExplorerSettings(IgnoreApi = true)]
+    public Task<IActionResult> UpdateJson(
+        long id,
+        [FromQuery] long? tenantId,
+        [FromBody] UpdateVehicleDto dto) =>
+        UpdateCoreAsync(id, tenantId, dto, null);
+
+    [HttpPut("{id:long}")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(55 * 1024 * 1024)]
+    public async Task<IActionResult> Update(
+        long id,
+        [FromQuery] long? tenantId,
+        [FromForm] UpdateVehicleDto dto,
+        IFormFile? imageFile = null,
+        IFormFile? rcBookFile = null,
+        IFormFile? insuranceFile = null,
+        IFormFile? fitnessCertFile = null,
+        IFormFile? permitFile = null)
+    {
+        await using var uploads = new OpenedUploadScope();
+        var files = new VehicleMediaFiles(
+            Image: uploads.Track(imageFile),
+            RcBook: uploads.Track(rcBookFile),
+            Insurance: uploads.Track(insuranceFile),
+            FitnessCert: uploads.Track(fitnessCertFile),
+            Permit: uploads.Track(permitFile));
+
+        return await UpdateCoreAsync(id, tenantId, dto, files);
+    }
+
+    private async Task<IActionResult> CreateCoreAsync(CreateVehicleDto dto, VehicleMediaFiles? files)
+    {
+        if (!TryResolveTenantAndUser(dto.TenantId, out var resolvedTenantId, out var resolvedUserId, out var error))
+            return error!;
+
+        dto.TenantId = resolvedTenantId;
+        dto.CreatedBy = resolvedUserId;
+
+        var result = await _service.CreateAsync(dto, files);
+        return CreatedFromServiceResult(result, nameof(GetById), new { id = result.Data?.VehicleId, tenantId = resolvedTenantId });
+    }
+
+    private async Task<IActionResult> UpdateCoreAsync(long id, long? tenantId, UpdateVehicleDto dto, VehicleMediaFiles? files)
     {
         if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var resolvedUserId, out var error))
             return error!;
 
         dto.UpdatedBy = resolvedUserId;
-        var result = await _service.UpdateAsync(id, resolvedTenantId, dto);
+
+        var result = await _service.UpdateAsync(id, resolvedTenantId, dto, files);
         return FromServiceResult(result);
     }
 

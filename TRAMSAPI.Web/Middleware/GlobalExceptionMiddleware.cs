@@ -75,6 +75,8 @@ public class GlobalExceptionMiddleware
 
         var message = statusCode switch
         {
+            StatusCodes.Status503ServiceUnavailable when ex is AppException => ex.Message,
+            StatusCodes.Status502BadGateway when ex is AppException => ex.Message,
             StatusCodes.Status503ServiceUnavailable => "The database service is temporarily unavailable. Please try again shortly.",
             >= 500 => "An unexpected server error occurred while processing your request. Please try again or contact support.",
             StatusCodes.Status408RequestTimeout => "The request timed out before completion. Please try again.",

@@ -46,6 +46,10 @@ public class VehicleMaintenanceRecordConfiguration : IEntityTypeConfiguration<Ve
                .HasColumnName("service_provider_name")
                .HasMaxLength(150);
 
+        builder.Property(e => e.InvoiceUrl)
+               .HasColumnName("invoice_url")
+               .HasMaxLength(500);
+
         builder.Property(e => e.Description)
                .HasColumnName("description")
                .HasMaxLength(500);

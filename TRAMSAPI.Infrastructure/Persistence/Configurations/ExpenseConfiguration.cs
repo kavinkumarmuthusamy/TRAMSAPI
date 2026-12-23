@@ -63,6 +63,10 @@ public class ExpenseConfiguration : IEntityTypeConfiguration<Expense>
                .HasColumnName("bill_number")
                .HasMaxLength(100);
 
+        builder.Property(e => e.BillImageUrl)
+               .HasColumnName("bill_image_url")
+               .HasMaxLength(500);
+
         builder.Property(e => e.Description)
                .HasColumnName("description")
                .HasMaxLength(500);

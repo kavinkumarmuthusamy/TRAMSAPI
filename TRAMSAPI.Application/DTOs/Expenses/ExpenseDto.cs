@@ -19,6 +19,7 @@ public class ExpenseDto
     public string PaymentMode { get; set; } = string.Empty;
     public string? VendorName { get; set; }
     public string? BillNumber { get; set; }
+    public string? BillImageUrl { get; set; }
     public string? Description { get; set; }
     public DateTime CreatedAt { get; set; }
     public long CreatedBy { get; set; }

@@ -35,3 +35,8 @@ public static class CacheKeys
     public static string TenantLookupData(string scope, long tenantId, long globalVersion, long tenantVersion, string suffix = "all") =>
         $"lookup:{scope}:t{tenantId}:gv{globalVersion}:tv{tenantVersion}:{suffix}";
 }
+
+/// <summary>
+/// Shared cached account/tenant status record written on login and read by request validation middleware.
+/// </summary>
+public sealed record CachedAccountStatus(long TenantId, bool IsUserActive, bool IsTenantActive);
