@@ -1166,6 +1166,7 @@ public class OperationsRepository : IOperationsRepository
         return await _context.Users
             .AsNoTracking()
             .Where(u => u.TenantId == tenantId && distinctIds.Contains(u.UserId))
+            .Select(u => new { u.UserId, u.Name })
             .ToDictionaryAsync(u => u.UserId, u => u.Name, ct);
     }
 

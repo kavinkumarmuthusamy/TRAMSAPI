@@ -1318,10 +1318,11 @@ public class JobPaymentService : BaseService, IJobPaymentService
             if (newPayments.Count == 0)
                 return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest("Payment amount could not be applied to any selected job.");
 
-            await _repo.AddJobPaymentsBatchAsync(newPayments, ct);
-
             var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [request.CustomerId], ct);
             var customerName = customerNames.GetValueOrDefault(request.CustomerId);
+
+            await _repo.AddJobPaymentsBatchAsync(newPayments, ct);
+
             foreach (var p in newPayments)
             {
                 p.Job = jobsById[p.JobId];

@@ -66,6 +66,7 @@ public class AuthRepository : IAuthRepository
                 PhoneNo = u.PhoneNo,
                 AlternatePhoneNo = u.AlternatePhoneNo,
                 Address = u.Address,
+                ProfileImageUrl = u.ProfileImageUrl,
                 PasswordHash = u.PasswordHash,
                 IsSystemUser = u.IsSystemUser,
                 IsActive = u.IsActive,
