@@ -49,11 +49,11 @@
 NavShift/
 ├── TRAMSAPI/
 │   ├── TRAMSAPI.sln
-│   ├── Document/                          # Technical specs, v2 table structure, AI/OCR spec, developer runbook
+│   ├── Document/                          # Technical specs, v2 table structure, AI/OCR spec, layer/module structure docs
 │   ├── TRAMSAPI.Domain/                   # 36 Entities, ISoftDeletable, 13 integer-backed Enums (zero dependencies)
-│   ├── TRAMSAPI.Application/              # Services, DTOs, Validators, Interfaces, MediaUploadHelper, CacheKeys, TramsCacheInvalidator
-│   ├── TRAMSAPI.Infrastructure/           # ApplicationDbContext, Entity Configs, 20 Migrations, Seeds, Repositories, CloudinaryService, BackgroundWriteService (ITramsEventBus)
-│   └── TRAMSAPI.Web/                      # Program.cs, 36 Controllers, Middleware, HostedServices, DateOnly support, OpenedUploadScope
+│   ├── TRAMSAPI.Application/              # Services/<Module> (41 modular <20 KB files), DTOs, Interfaces, MediaUploadHelper, CacheKeys
+│   ├── TRAMSAPI.Infrastructure/           # ApplicationDbContext, Entity Configs, 20 Migrations, Seeds, Repositories/<Module> (30 <15 KB files), CloudinaryService, BackgroundWriteService
+│   └── TRAMSAPI.Web/                      # Program.cs, 36 Controllers/<Module>, Middleware, HostedServices, DateOnly support, OpenedUploadScope
 └── TRAMSUI/
     ├── vite.config.ts                     # /api proxy to VITE_API_ORIGIN (default http://localhost:5292)
     └── src/                               # 13 Feature Pages, 3 Layouts, Route Guards, Stores, Services, Hooks, i18n
