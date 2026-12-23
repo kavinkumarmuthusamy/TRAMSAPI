@@ -67,7 +67,6 @@ public class FinancialRepository : IFinancialRepository
 
     public Task<AccountNumber?> GetAccountByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         _context.AccountNumbers
-            .Include(a => a.User)
             .FirstOrDefaultAsync(a => a.TenantId == tenantId && a.AccountId == id, ct);
 
     public async Task<AccountNumber> AddAccountAsync(AccountNumber entity, CancellationToken ct = default)
@@ -79,7 +78,8 @@ public class FinancialRepository : IFinancialRepository
 
     public async Task UpdateAccountAsync(AccountNumber entity, CancellationToken ct = default)
     {
-        _context.AccountNumbers.Update(entity);
+        if (_context.Entry(entity).State == EntityState.Detached)
+            _context.AccountNumbers.Update(entity);
         await _context.SaveChangesAsync(ct);
     }
 
@@ -454,6 +454,13 @@ public class FinancialRepository : IFinancialRepository
 
     public Task<bool> UserExistsAsync(long tenantId, long userId, CancellationToken ct = default) =>
         _context.Users.AnyAsync(u => u.TenantId == tenantId && u.UserId == userId, ct);
+
+    public Task<string?> GetUserNameByIdAsync(long tenantId, long userId, CancellationToken ct = default) =>
+        _context.Users
+            .AsNoTracking()
+            .Where(u => u.TenantId == tenantId && u.UserId == userId)
+            .Select(u => (string?)u.Name)
+            .FirstOrDefaultAsync(ct);
 
     public Task<bool> RoleExistsForCrewAsync(long tenantId, long roleId, CancellationToken ct = default) =>
         _context.Roles.AnyAsync(r =>

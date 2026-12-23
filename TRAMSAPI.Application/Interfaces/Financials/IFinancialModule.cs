@@ -11,6 +11,7 @@ public interface IFinancialRepository
     Task<AccountNumber?> GetAccountByIdAsync(long tenantId, long id, CancellationToken ct = default);
     Task<AccountNumber> AddAccountAsync(AccountNumber entity, CancellationToken ct = default);
     Task UpdateAccountAsync(AccountNumber entity, CancellationToken ct = default);
+    Task<string?> GetUserNameByIdAsync(long tenantId, long userId, CancellationToken ct = default);
 
     // AmountTally & Crew Settlement
     Task<(IReadOnlyList<AmountTally> Items, int TotalCount)> GetPagedTalliesAsync(long tenantId, AmountTallyFilterDto filter, CancellationToken ct = default);

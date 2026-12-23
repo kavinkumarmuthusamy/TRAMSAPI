@@ -35,9 +35,11 @@ public class AccountNumberService : BaseService, IAccountNumberService
         ExecuteAsync(async () =>
         {
             var entity = await _repo.GetAccountByIdAsync(tenantId, id, ct);
-            return entity == null
-                ? ServiceResult<AccountNumberDto>.NotFound($"Bank account {id} not found.")
-                : ServiceResult<AccountNumberDto>.Ok(MapAccount(entity));
+            if (entity == null)
+                return ServiceResult<AccountNumberDto>.NotFound($"Bank account {id} not found.");
+
+            var userName = await _repo.GetUserNameByIdAsync(tenantId, entity.UserId, ct);
+            return ServiceResult<AccountNumberDto>.Ok(MapAccount(entity, userName));
         }, $"retrieving bank account {id}", ct);
 
     public Task<ServiceResult<AccountNumberDto>> CreateAsync(long tenantId, long actorUserId, CreateAccountNumberRequest request, CancellationToken ct = default) =>
@@ -67,7 +69,8 @@ public class AccountNumberService : BaseService, IAccountNumberService
             };
 
             var created = await _repo.AddAccountAsync(entity, ct);
-            return ServiceResult<AccountNumberDto>.Created(MapAccount(created), "Bank account added successfully.");
+            var userName = await _repo.GetUserNameByIdAsync(tenantId, created.UserId, ct);
+            return ServiceResult<AccountNumberDto>.Created(MapAccount(created, userName), "Bank account added successfully.");
         }, "creating bank account", ct);
 
     public Task<ServiceResult<AccountNumberDto>> UpdateAsync(long tenantId, long id, UpdateAccountNumberRequest request, CancellationToken ct = default) =>
@@ -93,7 +96,8 @@ public class AccountNumberService : BaseService, IAccountNumberService
             entity.MobileNumber = request.MobileNumber.Trim();
 
             await _repo.UpdateAccountAsync(entity, ct);
-            return ServiceResult<AccountNumberDto>.Ok(MapAccount(entity), "Bank account updated successfully.");
+            var userName = await _repo.GetUserNameByIdAsync(tenantId, entity.UserId, ct);
+            return ServiceResult<AccountNumberDto>.Ok(MapAccount(entity, userName), "Bank account updated successfully.");
         }, $"updating bank account {id}", ct);
 
     public Task<ServiceResult<bool>> DeleteAsync(long tenantId, long id, CancellationToken ct = default) =>
@@ -108,12 +112,14 @@ public class AccountNumberService : BaseService, IAccountNumberService
             return ServiceResult<bool>.Ok(true, "Bank account deleted successfully.");
         }, $"deleting bank account {id}", ct);
 
-    private AccountNumberDto MapAccount(AccountNumber a) => new()
+    private AccountNumberDto MapAccount(AccountNumber a) => MapAccount(a, null);
+
+    private AccountNumberDto MapAccount(AccountNumber a, string? userName) => new()
     {
         AccountId = a.AccountId,
         TenantId = a.TenantId,
         UserId = a.UserId,
-        UserName = a.User?.Name,
+        UserName = a.User?.Name ?? userName,
         AccountNo = _protector.Mask(a),
         Nonencrypted = a.Nonencrypted,
         BankName = a.BankName,
