@@ -14,26 +14,41 @@ public class TenantService : BaseService, ITenantService
     private readonly IIdentityRepository _repo;
     private readonly ICurrentUser _currentUser;
     private readonly ICloudinaryService _cloudinary;
+    private readonly IMemoryCache _memoryCache;
 
     public TenantService(
         IIdentityRepository repo,
         ICurrentUser currentUser,
         ICloudinaryService cloudinary,
+        IMemoryCache memoryCache,
         ILogger<TenantService> logger)
         : base(logger)
     {
         _repo = repo;
         _currentUser = currentUser;
         _cloudinary = cloudinary;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<TenantDto>>> GetAllAsync(PaginationFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
             long? scoped = _currentUser.IsInRole("Developer") ? filter.TenantId : _currentUser.TenantId;
-            var (items, total) = await _repo.GetPagedTenantsAsync(scoped, filter, ct);
-            return ServiceResult<PagedResultDto<TenantDto>>.Ok(
-                PagedResultDto<TenantDto>.Create(items.Select(MapTenant).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var cacheTenant = scoped ?? 0;
+            var suffix = $"p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Tenants,
+                cacheTenant,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedTenantsAsync(scoped, filter, ct);
+                    return PagedResultDto<TenantDto>.Create(items.Select(MapTenant).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+
+            return ServiceResult<PagedResultDto<TenantDto>>.Ok(paged);
         }, "retrieving tenants");
 
     public Task<ServiceResult<TenantDto>> GetByIdAsync(long id, CancellationToken ct = default) =>
@@ -42,10 +57,21 @@ public class TenantService : BaseService, ITenantService
             if (!_currentUser.IsInRole("Developer") && _currentUser.TenantId != id)
                 return ServiceResult<TenantDto>.Forbidden("You are not authorized to access this tenant.");
 
-            var tenant = await _repo.GetTenantByIdAsync(id, ct);
-            return tenant == null
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Tenants,
+                id,
+                async () =>
+                {
+                    var tenant = await _repo.GetTenantByIdAsync(id, ct);
+                    return tenant == null ? null : MapTenant(tenant);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
+            return dto == null
                 ? ServiceResult<TenantDto>.NotFound($"Tenant {id} not found.")
-                : ServiceResult<TenantDto>.Ok(MapTenant(tenant));
+                : ServiceResult<TenantDto>.Ok(dto);
         }, $"retrieving tenant {id}");
 
     public Task<ServiceResult<TenantDto>> CreateAsync(CreateTenantRequest request, long actorUserId, FileUploadInput? logoFile = null, CancellationToken ct = default) =>
@@ -70,6 +96,7 @@ public class TenantService : BaseService, ITenantService
                 };
 
                 var created = await _repo.AddTenantAsync(entity, ct);
+                TramsCacheInvalidator.OnTenantChanged(_memoryCache, created.TenantId);
                 return ServiceResult<TenantDto>.Created(MapTenant(created), "Tenant created successfully.");
             }
             catch
@@ -103,6 +130,7 @@ public class TenantService : BaseService, ITenantService
                 tenant.UpdatedBy = actorUserId;
 
                 await _repo.UpdateTenantAsync(tenant, ct);
+                TramsCacheInvalidator.OnTenantChanged(_memoryCache, id);
             }
             catch
             {
@@ -128,6 +156,7 @@ public class TenantService : BaseService, ITenantService
             tenant.IsActive = false;
             tenant.UpdatedAt = DateTime.UtcNow;
             await _repo.UpdateTenantAsync(tenant, ct);
+            TramsCacheInvalidator.OnTenantChanged(_memoryCache, id);
             return ServiceResult<bool>.Ok(true, "Tenant deleted successfully.");
         }, $"deleting tenant {id}");
 
@@ -170,18 +199,40 @@ public class UserService : BaseService, IUserService
     public Task<ServiceResult<PagedResultDto<UserDto>>> GetAllAsync(long tenantId, UserFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedUsersAsync(tenantId, filter, ct);
-            return ServiceResult<PagedResultDto<UserDto>>.Ok(
-                PagedResultDto<UserDto>.Create(items.Select(MapUser).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"r{filter.RoleId}:rn{filter.RoleName?.Trim().ToLowerInvariant()}:a{filter.IsActive}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Users,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedUsersAsync(tenantId, filter, ct);
+                    return PagedResultDto<UserDto>.Create(items.Select(MapUser).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+
+            return ServiceResult<PagedResultDto<UserDto>>.Ok(paged);
         }, "retrieving users");
 
     public Task<ServiceResult<UserDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var user = await _repo.GetUserByIdAsync(tenantId, id, ct);
-            return user == null
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Users,
+                tenantId,
+                async () =>
+                {
+                    var user = await _repo.GetUserByIdAsync(tenantId, id, ct);
+                    return user == null ? null : MapUser(user);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
+            return dto == null
                 ? ServiceResult<UserDto>.NotFound($"User {id} not found.")
-                : ServiceResult<UserDto>.Ok(MapUser(user));
+                : ServiceResult<UserDto>.Ok(dto);
         }, $"retrieving user {id}");
 
     public Task<ServiceResult<UserDto>> CreateAsync(long tenantId, long actorUserId, CreateUserRequest request, FileUploadInput? profileImageFile = null, CancellationToken ct = default) =>
@@ -223,6 +274,7 @@ public class UserService : BaseService, IUserService
                 };
 
                 var created = await _repo.AddUserAsync(user, request.RoleIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
+                TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, created.UserId);
                 return ServiceResult<UserDto>.Created(MapUser(created), "User created successfully.");
             }
             catch
@@ -281,11 +333,11 @@ public class UserService : BaseService, IUserService
             }
 
             await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, ct);
-            _memoryCache.Remove(CacheKeys.ActiveUserStatus(id));
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, id));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(id));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, id);
 
-            var reloaded = await _repo.GetUserByIdAsync(tenantId, id, ct) ?? user;
+            var reloaded = request.RoleIds != null
+                ? (await _repo.GetUserByIdAsync(tenantId, id, ct) ?? user)
+                : user;
             return ServiceResult<UserDto>.Ok(MapUser(reloaded), "User updated successfully.");
         }, $"updating user {id}");
 
@@ -300,9 +352,7 @@ public class UserService : BaseService, IUserService
                 return ServiceResult<bool>.Conflict($"System user '{user.Name}' cannot be deleted.");
 
             await _repo.DeleteUserAsync(user, ct);
-            _memoryCache.Remove(CacheKeys.ActiveUserStatus(id));
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, id));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(id));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, id);
             return ServiceResult<bool>.Ok(true, "User deleted successfully.");
         }, $"deleting user {id}");
 
@@ -420,23 +470,43 @@ public class RoleService : BaseService, IRoleService
         ExecuteAsync(async () =>
         {
             var (includeSystemRoles, includeDeveloperRole) = await RoleVisibilityHelper.ResolveAsync(_repo, _currentUser, _memoryCache, ct);
-            var (items, total) = await _repo.GetPagedRolesAsync(tenantId, filter, includeSystemRoles, includeDeveloperRole, ct);
-            return ServiceResult<PagedResultDto<RoleDto>>.Ok(
-                PagedResultDto<RoleDto>.Create(items.Select(MapRole).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"sr{includeSystemRoles}:dr{includeDeveloperRole}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Roles,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedRolesAsync(tenantId, filter, includeSystemRoles, includeDeveloperRole, ct);
+                    return PagedResultDto<RoleDto>.Create(items.Select(MapRole).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+
+            return ServiceResult<PagedResultDto<RoleDto>>.Ok(paged);
         }, "retrieving roles");
 
     public Task<ServiceResult<RoleDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var role = await _repo.GetRoleByIdAsync(tenantId, id, ct);
-            if (role == null)
-                return ServiceResult<RoleDto>.NotFound($"Role {id} not found.");
-
             var (includeSystemRoles, includeDeveloperRole) = await RoleVisibilityHelper.ResolveAsync(_repo, _currentUser, _memoryCache, ct);
-            if (!RoleVisibilityHelper.CanAccessRole(role, includeSystemRoles, includeDeveloperRole))
-                return ServiceResult<RoleDto>.NotFound($"Role {id} not found.");
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Roles,
+                tenantId,
+                async () =>
+                {
+                    var role = await _repo.GetRoleByIdAsync(tenantId, id, ct);
+                    if (role == null || !RoleVisibilityHelper.CanAccessRole(role, includeSystemRoles, includeDeveloperRole))
+                        return null;
+                    return MapRole(role);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}:sr{includeSystemRoles}:dr{includeDeveloperRole}");
 
-            return ServiceResult<RoleDto>.Ok(MapRole(role));
+            return dto == null
+                ? ServiceResult<RoleDto>.NotFound($"Role {id} not found.")
+                : ServiceResult<RoleDto>.Ok(dto);
         }, $"retrieving role {id}");
 
     public Task<ServiceResult<RoleDto>> CreateAsync(long tenantId, long actorUserId, CreateRoleRequest request, CancellationToken ct = default) =>
@@ -458,6 +528,7 @@ public class RoleService : BaseService, IRoleService
             };
 
             var created = await _repo.AddRoleAsync(entity, ct);
+            TramsCacheInvalidator.OnRoleChanged(_memoryCache, tenantId);
             return ServiceResult<RoleDto>.Created(MapRole(created), "Role created successfully.");
         }, "creating role");
 
@@ -480,6 +551,7 @@ public class RoleService : BaseService, IRoleService
             role.IsActive = request.IsActive;
 
             await _repo.UpdateRoleAsync(role, ct);
+            TramsCacheInvalidator.OnRoleChanged(_memoryCache, tenantId);
             return ServiceResult<RoleDto>.Ok(MapRole(role), "Role updated successfully.");
         }, $"updating role {id}");
 
@@ -499,6 +571,7 @@ public class RoleService : BaseService, IRoleService
             role.IsDelete = true;
             role.IsActive = false;
             await _repo.UpdateRoleAsync(role, ct);
+            TramsCacheInvalidator.OnRoleChanged(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Role deleted successfully.");
         }, $"deleting role {id}");
 
@@ -537,10 +610,21 @@ public class UserRoleService : BaseService, IUserRoleService
         ExecuteAsync(async () =>
         {
             var (includeSystemRoles, includeDeveloperRole) = await RoleVisibilityHelper.ResolveAsync(_repo, _currentUser, _memoryCache, ct);
-            var (items, total) = await _repo.GetPagedUserRolesAsync(
-                tenantId, filter, userId, roleId, includeSystemRoles, includeDeveloperRole, ct);
-            return ServiceResult<PagedResultDto<UserRoleMappingDto>>.Ok(
-                PagedResultDto<UserRoleMappingDto>.Create(items.Select(MapMapping).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"u{userId}:r{roleId}:sr{includeSystemRoles}:dr{includeDeveloperRole}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.UserRoles,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedUserRolesAsync(
+                        tenantId, filter, userId, roleId, includeSystemRoles, includeDeveloperRole, ct);
+                    return PagedResultDto<UserRoleMappingDto>.Create(items.Select(MapMapping).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+
+            return ServiceResult<PagedResultDto<UserRoleMappingDto>>.Ok(paged);
         }, "retrieving user role assignments");
 
     public Task<ServiceResult<UserRoleMappingDto>> AssignAsync(long tenantId, long actorUserId, CreateUserRoleMappingRequest request, CancellationToken ct = default) =>
@@ -561,8 +645,7 @@ public class UserRoleService : BaseService, IUserRoleService
             if (added.Count == 0)
                 return ServiceResult<UserRoleMappingDto>.Conflict("Selected role(s) are already assigned to the user.");
 
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, request.UserId));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(request.UserId));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, request.UserId);
             var message = added.Count == 1
                 ? "Role assigned to user successfully."
                 : $"{added.Count} roles assigned to user successfully.";
@@ -584,8 +667,7 @@ public class UserRoleService : BaseService, IUserRoleService
 
             var synced = await _repo.SyncUserRolesAsync(
                 tenantId, request.UserId, validIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, request.UserId));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(request.UserId));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, request.UserId);
 
             var visibleMappings = synced
                 .Where(m => m.Role != null && RoleVisibilityHelper.CanAccessRole(m.Role, includeSystemRoles, includeDeveloperRole))
@@ -616,8 +698,7 @@ public class UserRoleService : BaseService, IUserRoleService
 
                 var synced = await _repo.SyncUserRolesAsync(
                     tenantId, mapping.UserId, validIds, actorUserId, includeSystemRoles, includeDeveloperRole, ct);
-                _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, mapping.UserId));
-                _memoryCache.Remove(CacheKeys.UserHasSystemRole(mapping.UserId));
+                TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, mapping.UserId);
 
                 var primary = synced.FirstOrDefault(m => m.UserRoleId == id)
                     ?? synced.FirstOrDefault(m => m.IsActive && validIds.Contains(m.RoleId))
@@ -627,8 +708,7 @@ public class UserRoleService : BaseService, IUserRoleService
 
             mapping.IsActive = request.IsActive;
             await _repo.UpdateUserRoleAsync(mapping, ct);
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, mapping.UserId));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(mapping.UserId));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, mapping.UserId);
             return ServiceResult<UserRoleMappingDto>.Ok(MapMapping(mapping), "User role assignment updated successfully.");
         }, $"updating user role mapping {id}");
 
@@ -641,8 +721,7 @@ public class UserRoleService : BaseService, IUserRoleService
 
             mapping.IsActive = isActive;
             await _repo.UpdateUserRoleAsync(mapping, ct);
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, mapping.UserId));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(mapping.UserId));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, mapping.UserId);
             return ServiceResult<bool>.Ok(true, "User role status updated.");
         }, $"toggling user role mapping {id}");
 
@@ -656,8 +735,7 @@ public class UserRoleService : BaseService, IUserRoleService
             mapping.IsDelete = true;
             mapping.IsActive = false;
             await _repo.UpdateUserRoleAsync(mapping, ct);
-            _memoryCache.Remove(CacheKeys.UserAllowedMenus(tenantId, mapping.UserId));
-            _memoryCache.Remove(CacheKeys.UserHasSystemRole(mapping.UserId));
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, mapping.UserId);
             return ServiceResult<bool>.Ok(true, "User role mapping removed.");
         }, $"removing user role mapping {id}");
 
@@ -679,47 +757,80 @@ public class DriverService : BaseService, IDriverService
 {
     private readonly IIdentityRepository _repo;
     private readonly ICloudinaryService _cloudinary;
+    private readonly IMemoryCache _memoryCache;
 
-    public DriverService(IIdentityRepository repo, ICloudinaryService cloudinary, ILogger<DriverService> logger) : base(logger)
+    public DriverService(
+        IIdentityRepository repo,
+        ICloudinaryService cloudinary,
+        IMemoryCache memoryCache,
+        ILogger<DriverService> logger) : base(logger)
     {
         _repo = repo;
         _cloudinary = cloudinary;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<DriverOperatorDto>>> GetAllAsync(long tenantId, DriverFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedDriversAsync(tenantId, filter, ct);
-            return ServiceResult<PagedResultDto<DriverOperatorDto>>.Ok(
-                PagedResultDto<DriverOperatorDto>.Create(items.Select(MapDriver).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"a{filter.IsActive}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Drivers,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedDriversAsync(tenantId, filter, ct);
+                    return PagedResultDto<DriverOperatorDto>.Create(items.Select(d => MapDriver(d)).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch, VersionedCacheHelper.SignedReadTtl),
+                suffix);
+
+            return ServiceResult<PagedResultDto<DriverOperatorDto>>.Ok(paged);
         }, "retrieving drivers");
 
     public Task<ServiceResult<DriverOperatorDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var entity = await _repo.GetDriverByIdAsync(tenantId, id, ct);
-            return entity == null
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Drivers,
+                tenantId,
+                async () =>
+                {
+                    var entity = await _repo.GetDriverByIdAsync(tenantId, id, ct);
+                    return entity == null ? null : MapDriver(entity);
+                },
+                VersionedCacheHelper.SignedReadTtl,
+                $"id:{id}");
+
+            return dto == null
                 ? ServiceResult<DriverOperatorDto>.NotFound($"Driver profile {id} not found.")
-                : ServiceResult<DriverOperatorDto>.Ok(MapDriver(entity));
+                : ServiceResult<DriverOperatorDto>.Ok(dto);
         }, $"retrieving driver {id}");
 
     public Task<ServiceResult<DriverOperatorDto>> CreateAsync(long tenantId, long actorUserId, CreateDriverOperatorRequest request, DriverMediaFiles? files = null, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var user = await _repo.GetUserByIdAsync(tenantId, request.UserId, ct);
-            if (user == null)
+            var check = await _repo.GetDriverCreationCheckAsync(tenantId, request.UserId, ct);
+            if (!check.UserExists)
                 return ServiceResult<DriverOperatorDto>.NotFound($"User {request.UserId} not found in tenant.");
 
-            if (await _repo.DriverExistsForUserAsync(tenantId, request.UserId, ct: ct))
-                return ServiceResult<DriverOperatorDto>.Conflict($"User '{user.Name}' already has a driver profile.");
+            if (check.DriverAlreadyExists)
+                return ServiceResult<DriverOperatorDto>.Conflict($"User '{check.UserName}' already has a driver profile.");
 
             var uploadedUrls = new List<string>();
             try
             {
-                var frontUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.LicenseFront, request.LicenseFrontUrl, tenantId, "drivers", uploadedUrls, ct);
-                var backUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.LicenseBack, request.LicenseBackUrl, tenantId, "drivers", uploadedUrls, ct);
+                var urls = await MediaUploadHelper.ResolveCreateUrlsBatchAsync(
+                    _cloudinary,
+                    tenantId,
+                    [
+                        (files?.LicenseFront, request.LicenseFrontUrl, "drivers"),
+                        (files?.LicenseBack, request.LicenseBackUrl, "drivers")
+                    ],
+                    uploadedUrls,
+                    ct);
 
                 var entity = new DriverOperatorDetail
                 {
@@ -727,8 +838,8 @@ public class DriverService : BaseService, IDriverService
                     UserId = request.UserId,
                     LicenseNo = NormalizeOptional(request.LicenseNo),
                     LicenseExpiryDate = request.LicenseExpiryDate,
-                    LicenseFrontUrl = frontUrl,
-                    LicenseBackUrl = backUrl,
+                    LicenseFrontUrl = urls[0],
+                    LicenseBackUrl = urls[1],
                     ExperienceYears = request.ExperienceYears,
                     Specialization = NormalizeOptional(request.Specialization),
                     IsActive = request.IsActive,
@@ -736,8 +847,9 @@ public class DriverService : BaseService, IDriverService
                     CreatedBy = actorUserId
                 };
 
-                var created = await _repo.AddDriverAsync(entity, ct);
-                return ServiceResult<DriverOperatorDto>.Created(MapDriver(created), "Driver profile created successfully.");
+                var created = await _repo.AddDriverWithoutReloadAsync(entity, ct);
+                TramsCacheInvalidator.OnDriverChanged(_memoryCache, tenantId);
+                return ServiceResult<DriverOperatorDto>.Created(MapDriver(created, check), "Driver profile created successfully.");
             }
             catch
             {
@@ -757,10 +869,19 @@ public class DriverService : BaseService, IDriverService
             var urlsToDeleteOnSuccess = new List<string>();
             try
             {
-                entity.LicenseFrontUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.LicenseFront, request.LicenseFrontUrl, entity.LicenseFrontUrl, tenantId, "drivers", uploadedUrls, urlsToDeleteOnSuccess, ct);
-                entity.LicenseBackUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.LicenseBack, request.LicenseBackUrl, entity.LicenseBackUrl, tenantId, "drivers", uploadedUrls, urlsToDeleteOnSuccess, ct);
+                var urls = await MediaUploadHelper.ResolveUpdateUrlsBatchAsync(
+                    _cloudinary,
+                    tenantId,
+                    [
+                        (files?.LicenseFront, request.LicenseFrontUrl, entity.LicenseFrontUrl, "drivers"),
+                        (files?.LicenseBack, request.LicenseBackUrl, entity.LicenseBackUrl, "drivers")
+                    ],
+                    uploadedUrls,
+                    urlsToDeleteOnSuccess,
+                    ct);
+
+                entity.LicenseFrontUrl = urls[0];
+                entity.LicenseBackUrl = urls[1];
                 entity.LicenseNo = NormalizeOptional(request.LicenseNo);
                 entity.LicenseExpiryDate = request.LicenseExpiryDate;
                 entity.ExperienceYears = request.ExperienceYears;
@@ -768,6 +889,7 @@ public class DriverService : BaseService, IDriverService
                 entity.IsActive = request.IsActive;
 
                 await _repo.UpdateDriverAsync(entity, ct);
+                TramsCacheInvalidator.OnDriverChanged(_memoryCache, tenantId);
             }
             catch
             {
@@ -789,17 +911,18 @@ public class DriverService : BaseService, IDriverService
             entity.IsDelete = true;
             entity.IsActive = false;
             await _repo.UpdateDriverAsync(entity, ct);
+            TramsCacheInvalidator.OnDriverChanged(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Driver profile deleted successfully.");
         }, $"deleting driver profile {id}");
 
-    private DriverOperatorDto MapDriver(DriverOperatorDetail d) => new()
+    private DriverOperatorDto MapDriver(DriverOperatorDetail d, DriverCreationCheckResult? check = null) => new()
     {
         DriverOperatorId = d.DriverOperatorId,
         TenantId = d.TenantId,
         UserId = d.UserId,
-        DriverName = d.User?.Name,
-        DriverEmail = d.User?.Email,
-        DriverPhone = d.User?.PhoneNo,
+        DriverName = check?.UserName ?? d.User?.Name,
+        DriverEmail = check?.UserEmail ?? d.User?.Email,
+        DriverPhone = check?.UserPhoneNo ?? d.User?.PhoneNo,
         LicenseNo = d.LicenseNo,
         LicenseExpiryDate = d.LicenseExpiryDate,
         LicenseFrontUrl = _cloudinary.GetAccessibleUrl(d.LicenseFrontUrl),

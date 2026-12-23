@@ -99,6 +99,8 @@ public class TenantRegistrationService : BaseService, ITenantRegistrationService
             };
 
             await _repository.RegisterAsync(tenant, owner, userRoleMapping, otpVerification, cancellationToken);
+            TramsCacheInvalidator.OnTenantChanged(_memoryCache, tenant.TenantId);
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenant.TenantId, owner.UserId);
 
             var emailSent = await _notificationService.SendOtpAsync(ownerEmail, otpCode, Purpose.VERIFY_EMAIL);
 
@@ -257,7 +259,8 @@ public class TenantRegistrationService : BaseService, ITenantRegistrationService
                 cancellationToken);
 
             _memoryCache.Remove(cacheKey);
-            _memoryCache.Remove(CacheKeys.ActiveUserStatus(userId));
+            TramsCacheInvalidator.OnTenantChanged(_memoryCache, tenantId);
+            TramsCacheInvalidator.OnUserChanged(_memoryCache, tenantId, userId);
 
             return ServiceResult<VerifyTenantEmailResponseDto>.Ok(new VerifyTenantEmailResponseDto
             {

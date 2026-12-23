@@ -82,8 +82,6 @@ public class AccessControlRepository : IAccessControlRepository
     {
         var query = _context.MenuActionMappings
             .AsNoTracking()
-            .Include(m => m.Menu)
-            .Include(m => m.Action)
             .AsQueryable();
 
         if (menuId.HasValue)
@@ -289,10 +287,6 @@ public class AccessControlRepository : IAccessControlRepository
     {
         var query = _context.AccessPermissionMappings
             .AsNoTracking()
-            .Include(p => p.Role)
-            .Include(p => p.User)
-            .Include(p => p.Menu)
-            .Include(p => p.Action)
             .Where(p => p.TenantId == tenantId);
 
         if (filter.RoleId.HasValue)

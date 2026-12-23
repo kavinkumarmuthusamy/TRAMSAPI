@@ -22,9 +22,19 @@ public class ActionService : BaseService, IActionService
     public Task<ServiceResult<PagedResultDto<ActionMasterDto>>> GetAllAsync(PaginationFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedActionsAsync(filter, ct);
-            return ServiceResult<PagedResultDto<ActionMasterDto>>.Ok(
-                PagedResultDto<ActionMasterDto>.Create(items.Select(MapAction).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Actions,
+                0,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedActionsAsync(filter, ct);
+                    return PagedResultDto<ActionMasterDto>.Create(items.Select(MapAction).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+            return ServiceResult<PagedResultDto<ActionMasterDto>>.Ok(paged);
         }, "retrieving actions");
 
     public Task<ServiceResult<ActionMasterDto>> GetByIdAsync(long id, CancellationToken ct = default) =>
@@ -115,9 +125,19 @@ public class MenuActionService : BaseService, IMenuActionService
     public Task<ServiceResult<PagedResultDto<MenuActionMappingDto>>> GetAllAsync(long? menuId, PaginationFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedMenuActionsAsync(menuId, filter, ct);
-            return ServiceResult<PagedResultDto<MenuActionMappingDto>>.Ok(
-                PagedResultDto<MenuActionMappingDto>.Create(items.Select(MapMenuAction).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"m{menuId}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.MenuActions,
+                0,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedMenuActionsAsync(menuId, filter, ct);
+                    return PagedResultDto<MenuActionMappingDto>.Create(items.Select(MapMenuAction).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+            return ServiceResult<PagedResultDto<MenuActionMappingDto>>.Ok(paged);
         }, "retrieving menu-action mappings");
 
     public Task<ServiceResult<MenuActionMappingDto>> CreateAsync(long actorUserId, CreateMenuActionRequest request, CancellationToken ct = default) =>
@@ -330,9 +350,19 @@ public class AccessPermissionService : BaseService, IAccessPermissionService
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedPermissionsAsync(tenantId, filter, ct);
-            return ServiceResult<PagedResultDto<AccessPermissionDto>>.Ok(
-                PagedResultDto<AccessPermissionDto>.Create(items.Select(MapPerm).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var suffix = $"r{filter.RoleId}:u{filter.UserId}:m{filter.MenuId}:a{filter.ActionId}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.AccessPermissions,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedPermissionsAsync(tenantId, filter, ct);
+                    return PagedResultDto<AccessPermissionDto>.Create(items.Select(MapPerm).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+            return ServiceResult<PagedResultDto<AccessPermissionDto>>.Ok(paged);
         }, "retrieving access permissions");
 
     public Task<ServiceResult<List<PermissionMatrixMenuDto>>> GetMatrixAsync(
@@ -343,85 +373,100 @@ public class AccessPermissionService : BaseService, IAccessPermissionService
         ExecuteAsync(async () =>
         {
             var catalogVersion = VersionedCacheHelper.GetMenuCatalogVersion(_memoryCache);
-            var activeCacheKey = CacheKeys.ActiveMenuActions(catalogVersion);
-            if (!_memoryCache.TryGetValue(activeCacheKey, out IReadOnlyList<MenuActionMapping>? activeMappings) || activeMappings == null)
-            {
-                activeMappings = await _repo.GetActiveMenuActionsAsync(ct);
-                _memoryCache.Set(activeCacheKey, activeMappings, TimeSpan.FromMinutes(10));
-            }
             var isFullAccess = await PermissionScopeHelper.IsFullAccessUserAsync(_repo, _currentUser, ct);
+            ServiceResult<List<PermissionMatrixMenuDto>>? error = null;
 
-            var allowSystemMenus = isFullAccess;
-            if (targetRoleId.HasValue)
-            {
-                var targetRole = await _repo.GetRoleForPermissionTargetAsync(tenantId, targetRoleId.Value, ct);
-                if (targetRole == null)
-                    return ServiceResult<List<PermissionMatrixMenuDto>>.NotFound($"Role {targetRoleId.Value} not found.");
-
-                if (!isFullAccess &&
-                    (targetRole.IsSystemRole || string.Equals(targetRole.RoleName, "Developer", StringComparison.OrdinalIgnoreCase)))
+            var matrix = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.AccessPermissions,
+                tenantId,
+                async () =>
                 {
-                    return ServiceResult<List<PermissionMatrixMenuDto>>.Forbidden("You are not authorized to view or manage system role permissions.");
-                }
+                    var activeCacheKey = CacheKeys.ActiveMenuActions(catalogVersion);
+                    if (!_memoryCache.TryGetValue(activeCacheKey, out IReadOnlyList<MenuActionMapping>? activeMappings) || activeMappings == null)
+                    {
+                        activeMappings = await _repo.GetActiveMenuActionsAsync(ct);
+                        _memoryCache.Set(activeCacheKey, activeMappings, TimeSpan.FromMinutes(10));
+                    }
 
-                // System-only menus are never assignable to tenant Owner or other non-system roles.
-                if (!targetRole.IsSystemRole)
-                {
-                    allowSystemMenus = false;
-                }
-            }
-
-            IEnumerable<MenuActionMapping> filtered = allowSystemMenus
-                ? activeMappings
-                : activeMappings.Where(mam => mam.Menu != null && !mam.Menu.IsSystemMenu);
-
-            if (!isFullAccess)
-            {
-                var (pairs, globalActions) = await PermissionScopeHelper.ResolveCallerScopeAsync(_repo, tenantId, actorUserId, ct);
-                filtered = filtered.Where(mam =>
-                    PermissionScopeHelper.IsPermitted(mam.MenuId, mam.ActionId, pairs, globalActions));
-            }
-
-            var groupedMenus = filtered
-                .Where(mam => mam.Menu != null && mam.Action != null)
-                .GroupBy(mam => new
-                {
-                    mam.MenuId,
-                    mam.Menu!.MenuName,
-                    mam.Menu!.MenuKey,
-                    mam.Menu!.ParentMenuId,
-                    ParentMenuName = mam.Menu!.ParentMenu?.MenuName,
-                    ParentOrder = mam.Menu!.ParentMenu?.DisplayOrder ?? mam.Menu!.DisplayOrder,
-                    mam.Menu!.IsSystemMenu,
-                    mam.Menu!.DisplayOrder
-                })
-                .OrderBy(g => g.Key.ParentOrder)
-                .ThenBy(g => g.Key.ParentMenuId.HasValue ? 1 : 0)
-                .ThenBy(g => g.Key.DisplayOrder)
-                .ThenBy(g => g.Key.MenuName)
-                .Select(g => new PermissionMatrixMenuDto
-                {
-                    MenuId = g.Key.MenuId,
-                    MenuName = g.Key.MenuName,
-                    MenuKey = g.Key.MenuKey,
-                    ParentMenuId = g.Key.ParentMenuId,
-                    ParentMenuName = g.Key.ParentMenuName,
-                    IsSystemMenu = g.Key.IsSystemMenu,
-                    DisplayOrder = g.Key.DisplayOrder,
-                    Actions = g
-                        .GroupBy(x => new { x.ActionId, x.Action!.ActionName, x.Action!.Description })
-                        .OrderBy(ag => ag.Key.ActionId)
-                        .Select(ag => new PermissionMatrixActionDto
+                    var allowSystemMenus = isFullAccess;
+                    if (targetRoleId.HasValue)
+                    {
+                        var targetRole = await _repo.GetRoleForPermissionTargetAsync(tenantId, targetRoleId.Value, ct);
+                        if (targetRole == null)
                         {
-                            ActionId = ag.Key.ActionId,
-                            ActionName = ag.Key.ActionName,
-                            Description = ag.Key.Description
-                        })
-                        .ToList()
-                })
-                .ToList();
+                            error = ServiceResult<List<PermissionMatrixMenuDto>>.NotFound($"Role {targetRoleId.Value} not found.");
+                            return null;
+                        }
 
-            return ServiceResult<List<PermissionMatrixMenuDto>>.Ok(groupedMenus);
+                        if (!isFullAccess &&
+                            (targetRole.IsSystemRole || string.Equals(targetRole.RoleName, "Developer", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            error = ServiceResult<List<PermissionMatrixMenuDto>>.Forbidden("You are not authorized to view or manage system role permissions.");
+                            return null;
+                        }
+
+                        // System-only menus are never assignable to tenant Owner or other non-system roles.
+                        if (!targetRole.IsSystemRole)
+                        {
+                            allowSystemMenus = false;
+                        }
+                    }
+
+                    IEnumerable<MenuActionMapping> filtered = allowSystemMenus
+                        ? activeMappings
+                        : activeMappings.Where(mam => mam.Menu != null && !mam.Menu.IsSystemMenu);
+
+                    if (!isFullAccess)
+                    {
+                        var (pairs, globalActions) = await PermissionScopeHelper.ResolveCallerScopeAsync(_repo, tenantId, actorUserId, ct);
+                        filtered = filtered.Where(mam =>
+                            PermissionScopeHelper.IsPermitted(mam.MenuId, mam.ActionId, pairs, globalActions));
+                    }
+
+                    return filtered
+                        .Where(mam => mam.Menu != null && mam.Action != null)
+                        .GroupBy(mam => new
+                        {
+                            mam.MenuId,
+                            mam.Menu!.MenuName,
+                            mam.Menu!.MenuKey,
+                            mam.Menu!.ParentMenuId,
+                            ParentMenuName = mam.Menu!.ParentMenu?.MenuName,
+                            ParentOrder = mam.Menu!.ParentMenu?.DisplayOrder ?? mam.Menu!.DisplayOrder,
+                            mam.Menu!.IsSystemMenu,
+                            mam.Menu!.DisplayOrder
+                        })
+                        .OrderBy(g => g.Key.ParentOrder)
+                        .ThenBy(g => g.Key.ParentMenuId.HasValue ? 1 : 0)
+                        .ThenBy(g => g.Key.DisplayOrder)
+                        .ThenBy(g => g.Key.MenuName)
+                        .Select(g => new PermissionMatrixMenuDto
+                        {
+                            MenuId = g.Key.MenuId,
+                            MenuName = g.Key.MenuName,
+                            MenuKey = g.Key.MenuKey,
+                            ParentMenuId = g.Key.ParentMenuId,
+                            ParentMenuName = g.Key.ParentMenuName,
+                            IsSystemMenu = g.Key.IsSystemMenu,
+                            DisplayOrder = g.Key.DisplayOrder,
+                            Actions = g
+                                .GroupBy(x => new { x.ActionId, x.Action!.ActionName, x.Action!.Description })
+                                .OrderBy(ag => ag.Key.ActionId)
+                                .Select(ag => new PermissionMatrixActionDto
+                                {
+                                    ActionId = ag.Key.ActionId,
+                                    ActionName = ag.Key.ActionName,
+                                    Description = ag.Key.Description
+                                })
+                                .ToList()
+                        })
+                        .ToList();
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"matrix:mc{catalogVersion}:fa{isFullAccess}:u{(isFullAccess ? 0 : actorUserId)}:tr{targetRoleId}");
+
+            return error ?? ServiceResult<List<PermissionMatrixMenuDto>>.Ok(matrix!);
         }, "retrieving assignable permission matrix");
 
     public Task<ServiceResult<AccessPermissionDto>> CreateAsync(
@@ -663,6 +708,7 @@ public class AccessPermissionService : BaseService, IAccessPermissionService
 
     private async Task InvalidateAffectedMenuCacheAsync(long tenantId, long? roleId, long? userId, CancellationToken ct)
     {
+        TramsCacheInvalidator.OnRoleChanged(_memoryCache, tenantId);
         var affectedUserIds = await _repo.GetAffectedUserIdsAsync(tenantId, roleId, userId, ct);
         foreach (var uid in affectedUserIds)
         {

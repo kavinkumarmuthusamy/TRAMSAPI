@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Financials;
@@ -27,7 +29,6 @@ public class FinancialRepository : IFinancialRepository
     {
         var query = _context.AccountNumbers
             .AsNoTracking()
-            .Include(a => a.User)
             .Where(a => a.TenantId == tenantId);
 
         if (userId.HasValue)
@@ -73,7 +74,7 @@ public class FinancialRepository : IFinancialRepository
     {
         await _context.AccountNumbers.AddAsync(entity, ct);
         await _context.SaveChangesAsync(ct);
-        return (await GetAccountByIdAsync(entity.TenantId, entity.AccountId, ct))!;
+        return entity;
     }
 
     public async Task UpdateAccountAsync(AccountNumber entity, CancellationToken ct = default)
@@ -228,6 +229,49 @@ public class FinancialRepository : IFinancialRepository
             .ToListAsync(ct);
     }
 
+    public async Task<TallyCreationContext> GetTallyCreationContextAsync(long tenantId, long userId, long? jobCrewId, CancellationToken ct = default)
+    {
+        var userName = await _context.Users
+            .AsNoTracking()
+            .Where(u => u.TenantId == tenantId && u.UserId == userId)
+            .Select(u => u.Name)
+            .FirstOrDefaultAsync(ct);
+
+        if (userName == null || !jobCrewId.HasValue)
+            return new TallyCreationContext(userName, null, null, null, null, null, null);
+
+        var crewRow = await _context.JobCrewAssignments
+            .Where(c => c.TenantId == tenantId && c.JobCrewId == jobCrewId.Value)
+            .Select(c => new
+            {
+                Crew = c,
+                JobKey = c.JobVehicleLog != null && !c.JobVehicleLog.IsDelete && c.JobVehicleLog.Job != null && !c.JobVehicleLog.Job.IsDelete
+                    ? c.JobVehicleLog.Job.JobKey
+                    : null,
+                JobStatus = c.JobVehicleLog != null && c.JobVehicleLog.Job != null
+                    ? (JobStatusType?)c.JobVehicleLog.Job.JobStatus
+                    : null,
+                WorkDate = c.JobVehicleLog != null ? (DateOnly?)c.JobVehicleLog.WorkDate : null,
+                VehicleNumber = c.JobVehicleLog != null && c.JobVehicleLog.Vehicle != null
+                    ? c.JobVehicleLog.Vehicle.VehicleNumber
+                    : null,
+                RoleName = c.Role != null ? c.Role.RoleName : null
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (crewRow == null || crewRow.JobKey == null)
+            return new TallyCreationContext(userName, null, null, null, null, null, null);
+
+        return new TallyCreationContext(
+            userName,
+            crewRow.Crew,
+            crewRow.JobStatus,
+            crewRow.JobKey,
+            crewRow.WorkDate,
+            crewRow.VehicleNumber,
+            crewRow.RoleName);
+    }
+
     public Task<JobCrewAssignment?> GetCrewAssignmentByIdAsync(long tenantId, long jobCrewId, CancellationToken ct = default) =>
         _context.JobCrewAssignments
             .Include(c => c.JobVehicleLog)
@@ -257,9 +301,25 @@ public class FinancialRepository : IFinancialRepository
         return (await GetTallyByIdAsync(entity.TenantId, entity.AmountTallyId, ct))!;
     }
 
+    public async Task<AmountTally> AddTallyWithoutReloadAsync(AmountTally entity, bool settleCrew, CancellationToken ct = default)
+    {
+        if (settleCrew && entity.JobCrewId.HasValue)
+        {
+            var crew = _context.JobCrewAssignments.Local.FirstOrDefault(c => c.JobCrewId == entity.JobCrewId.Value)
+                ?? await _context.JobCrewAssignments.FirstOrDefaultAsync(c => c.TenantId == entity.TenantId && c.JobCrewId == entity.JobCrewId.Value, ct);
+            if (crew != null && !crew.IsSettled)
+                crew.IsSettled = true;
+        }
+
+        await _context.AmountTallies.AddAsync(entity, ct);
+        await _context.SaveChangesAsync(ct);
+        return entity;
+    }
+
     public async Task UpdateTallyAsync(AmountTally entity, CancellationToken ct = default)
     {
-        _context.AmountTallies.Update(entity);
+        if (_context.Entry(entity).State == EntityState.Detached)
+            _context.AmountTallies.Update(entity);
         await _context.SaveChangesAsync(ct);
     }
 
@@ -439,6 +499,69 @@ public class FinancialRepository : IFinancialRepository
         };
     }
 
+    public async Task<SalaryReferenceValidationResult> ValidateSalaryReferencesAsync(
+        long tenantId,
+        long? userId,
+        long roleId,
+        long? vehicleTypeId,
+        long? vehicleId,
+        long? implementAssetId,
+        CancellationToken ct = default)
+    {
+        var check = await _context.TablesList
+            .AsNoTracking()
+            .Select(_ => new
+            {
+                UserName = userId.HasValue
+                    ? _context.Users
+                        .Where(u => u.TenantId == tenantId && u.UserId == userId.Value)
+                        .Select(u => u.Name)
+                        .FirstOrDefault()
+                    : null,
+                RoleName = _context.Roles
+                    .Where(r => (r.TenantId == tenantId || r.TenantId == 0) &&
+                                r.RoleId == roleId &&
+                                r.IsActive &&
+                                !r.IsSystemRole &&
+                                r.RoleName.ToLower() != "developer")
+                    .Select(r => r.RoleName)
+                    .FirstOrDefault(),
+                VehicleTypeName = vehicleTypeId.HasValue
+                    ? _context.VehicleTypes
+                        .Where(t => (t.TenantId == tenantId || t.TenantId == 0) &&
+                                    t.VehicleTypeId == vehicleTypeId.Value &&
+                                    t.Status != VehicleMasterStatus.Deleted)
+                        .Select(t => t.TypeName)
+                        .FirstOrDefault()
+                    : null,
+                VehicleNumber = vehicleId.HasValue
+                    ? _context.Vehicles
+                        .Where(v => v.TenantId == tenantId && v.VehicleId == vehicleId.Value)
+                        .Select(v => v.VehicleNumber)
+                        .FirstOrDefault()
+                    : null,
+                ImplementCode = implementAssetId.HasValue
+                    ? _context.ImplementAssets
+                        .Where(i => i.TenantId == tenantId && i.ImplementAssetId == implementAssetId.Value)
+                        .Select(i => i.ImplementCode)
+                        .FirstOrDefault()
+                    : null
+            })
+            .FirstAsync(ct);
+
+        return new SalaryReferenceValidationResult(
+            !userId.HasValue || check.UserName != null,
+            check.UserName,
+            check.RoleName != null,
+            check.RoleName,
+            !vehicleTypeId.HasValue || check.VehicleTypeName != null,
+            check.VehicleTypeName,
+            !vehicleId.HasValue || check.VehicleNumber != null,
+            check.VehicleNumber,
+            !implementAssetId.HasValue || check.ImplementCode != null,
+            check.ImplementCode);
+    }
+
     public async Task<SalaryConfig> AddSalaryConfigAsync(SalaryConfig entity, CancellationToken ct = default)
     {
         await _context.SalaryConfigs.AddAsync(entity, ct);
@@ -446,9 +569,17 @@ public class FinancialRepository : IFinancialRepository
         return (await GetSalaryConfigByIdAsync(entity.TenantId, entity.SalaryConfigId, ct))!;
     }
 
+    public async Task<SalaryConfig> AddSalaryConfigWithoutReloadAsync(SalaryConfig entity, CancellationToken ct = default)
+    {
+        await _context.SalaryConfigs.AddAsync(entity, ct);
+        await _context.SaveChangesAsync(ct);
+        return entity;
+    }
+
     public async Task UpdateSalaryConfigAsync(SalaryConfig entity, CancellationToken ct = default)
     {
-        _context.SalaryConfigs.Update(entity);
+        if (_context.Entry(entity).State == EntityState.Detached)
+            _context.SalaryConfigs.Update(entity);
         await _context.SaveChangesAsync(ct);
     }
 
@@ -558,24 +689,11 @@ CROSS JOIN (
             .Take(filter.NormalizedPageSize)
             .Select(j => new FinancialReportProjection
             {
+                JobId = j.JobId,
                 JobKey = j.JobKey,
                 JobDate = j.JobStartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
-                VehicleNumbers = j.VehicleLogs
-                    .Where(l => l.Vehicle != null)
-                    .Select(l => l.Vehicle!.VehicleNumber)
-                    .Distinct()
-                    .ToList(),
-                CrewNames = j.VehicleLogs
-                    .SelectMany(l => l.CrewAssignments)
-                    .Where(c => c.User != null)
-                    .Select(c => c.User!.Name)
-                    .Distinct()
-                    .ToList(),
                 JobAmount = j.SubtotalAmount,
-                WaitingCharges = j.AdditionalAmount,
-                CollectedAmount = j.JobPayments.Sum(p => (decimal?)p.CollectedAmount) ?? 0m,
-                Discount = j.JobPayments.Sum(p => p.Discount ?? 0m),
-                HasFullyPaid = j.JobPayments.Any(p => p.SettlementStatus == SettlementType.Fully_Paid)
+                WaitingCharges = j.AdditionalAmount
             });
 
         var (projected, totalCount) = await PagedQueryHelper.ExecutePagedAsync(
@@ -584,13 +702,114 @@ CROSS JOIN (
             filter.NormalizedPageNumber,
             ct);
 
+        if (projected.Count == 0)
+            return PagedResultDto<FinancialReportRowDto>.Create(Array.Empty<FinancialReportRowDto>(), totalCount, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+
+        var jobIds = projected.Select(p => p.JobId).ToArray();
+        var vehiclesByJob = new Dictionary<long, List<string>>();
+        var crewByJob = new Dictionary<long, List<string>>();
+        var paymentsByJob = new Dictionary<long, (decimal Collected, decimal Discount, bool HasFullyPaid)>();
+
+        var conn = (NpgsqlConnection)_context.Database.GetDbConnection();
+        var shouldClose = conn.State != ConnectionState.Open;
+        if (shouldClose)
+            await conn.OpenAsync(ct);
+
+        try
+        {
+            await using var batch = conn.CreateBatch();
+            batch.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
+
+            var cmdVehicles = batch.CreateBatchCommand();
+            cmdVehicles.CommandText = @"
+SELECT DISTINCT l.job_id, v.vehicle_number
+FROM trams.tb_trams_job_vehicle_log l
+INNER JOIN trams.tb_trams_vehicle v ON v.vehicle_id = l.vehicle_id
+WHERE l.tenant_id = @tid AND l.is_delete = false AND v.is_delete = false AND l.job_id = ANY(@jobIds)
+ORDER BY l.job_id, v.vehicle_number;";
+            cmdVehicles.Parameters.AddWithValue("tid", tenantId);
+            cmdVehicles.Parameters.AddWithValue("jobIds", jobIds);
+            batch.BatchCommands.Add(cmdVehicles);
+
+            var cmdCrew = batch.CreateBatchCommand();
+            cmdCrew.CommandText = @"
+SELECT DISTINCT l.job_id, u.name
+FROM trams.tb_trams_job_crew_assignment c
+INNER JOIN trams.tb_trams_job_vehicle_log l ON l.job_vehicle_log_id = c.job_vehicle_log_id
+INNER JOIN trams.tb_trams_user u ON u.user_id = c.user_id
+WHERE c.tenant_id = @tid AND c.is_delete = false AND l.is_delete = false AND u.is_delete = false AND l.job_id = ANY(@jobIds)
+ORDER BY l.job_id, u.name;";
+            cmdCrew.Parameters.AddWithValue("tid", tenantId);
+            cmdCrew.Parameters.AddWithValue("jobIds", jobIds);
+            batch.BatchCommands.Add(cmdCrew);
+
+            var cmdPayments = batch.CreateBatchCommand();
+            cmdPayments.CommandText = @"
+SELECT job_id,
+       COALESCE(SUM(collected_amount), 0),
+       COALESCE(SUM(COALESCE(discount, 0)), 0),
+       COALESCE(BOOL_OR(settlement_status = 1), false)
+FROM trams.tb_trams_job_payment
+WHERE tenant_id = @tid AND is_delete = false AND job_id = ANY(@jobIds)
+GROUP BY job_id;";
+            cmdPayments.Parameters.AddWithValue("tid", tenantId);
+            cmdPayments.Parameters.AddWithValue("jobIds", jobIds);
+            batch.BatchCommands.Add(cmdPayments);
+
+            await using var reader = await batch.ExecuteReaderAsync(ct);
+
+            while (await reader.ReadAsync(ct))
+            {
+                var jId = reader.GetInt64(0);
+                var vn = reader.GetString(1);
+                if (!vehiclesByJob.TryGetValue(jId, out var list))
+                {
+                    list = new List<string>();
+                    vehiclesByJob[jId] = list;
+                }
+                list.Add(vn);
+            }
+
+            if (await reader.NextResultAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    var jId = reader.GetInt64(0);
+                    var name = reader.GetString(1);
+                    if (!crewByJob.TryGetValue(jId, out var list))
+                    {
+                        list = new List<string>();
+                        crewByJob[jId] = list;
+                    }
+                    list.Add(name);
+                }
+            }
+
+            if (await reader.NextResultAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    paymentsByJob[reader.GetInt64(0)] = (
+                        reader.GetDecimal(1),
+                        reader.GetDecimal(2),
+                        reader.GetBoolean(3));
+                }
+            }
+        }
+        finally
+        {
+            if (shouldClose)
+                await conn.CloseAsync();
+        }
+
         var rows = projected.Select(item =>
         {
+            paymentsByJob.TryGetValue(item.JobId, out var pay);
             var gross = item.JobAmount + item.WaitingCharges;
-            var balance = Math.Max(0m, gross - item.CollectedAmount - item.Discount);
-            var status = item.HasFullyPaid || (gross > 0 && balance == 0)
+            var balance = Math.Max(0m, gross - pay.Collected - pay.Discount);
+            var status = pay.HasFullyPaid || (gross > 0 && balance == 0)
                 ? "Fully Paid"
-                : item.CollectedAmount > 0
+                : pay.Collected > 0
                     ? "Partially Paid"
                     : "Pending";
 
@@ -598,12 +817,12 @@ CROSS JOIN (
             {
                 JobKey = item.JobKey,
                 JobDate = item.JobDate,
-                VehicleNumber = item.VehicleNumbers.Count > 0 ? string.Join(", ", item.VehicleNumbers) : null,
-                DriverName = item.CrewNames.Count > 0 ? string.Join(", ", item.CrewNames) : null,
+                VehicleNumber = vehiclesByJob.TryGetValue(item.JobId, out var vns) && vns.Count > 0 ? string.Join(", ", vns) : null,
+                DriverName = crewByJob.TryGetValue(item.JobId, out var cns) && cns.Count > 0 ? string.Join(", ", cns) : null,
                 JobAmount = item.JobAmount,
                 WaitingCharges = item.WaitingCharges,
-                CollectedAmount = item.CollectedAmount,
-                Discount = item.Discount,
+                CollectedAmount = pay.Collected,
+                Discount = pay.Discount,
                 BalanceAmount = balance,
                 SettlementStatus = status
             };
@@ -827,15 +1046,11 @@ CROSS JOIN (
 
     private sealed class FinancialReportProjection
     {
+        public long JobId { get; init; }
         public required string JobKey { get; init; }
         public DateTime JobDate { get; init; }
-        public List<string> VehicleNumbers { get; init; } = new();
-        public List<string> CrewNames { get; init; } = new();
         public decimal JobAmount { get; init; }
         public decimal WaitingCharges { get; init; }
-        public decimal CollectedAmount { get; init; }
-        public decimal Discount { get; init; }
-        public bool HasFullyPaid { get; init; }
     }
 
     private sealed class VehicleUtilProjection

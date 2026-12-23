@@ -18,6 +18,6 @@ public interface IVehicleMaintenanceRecordService
 
     Task<ServiceResult<VehicleMaintenanceRecordDto>> GetByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<ServiceResult<VehicleMaintenanceRecordDto>> CreateAsync(CreateVehicleMaintenanceRecordRequest request, FileUploadInput? invoiceFile = null, CancellationToken cancellationToken = default);
-    Task<ServiceResult<VehicleMaintenanceRecordDto>> UpdateAsync(long id, UpdateVehicleMaintenanceRecordRequest request, FileUploadInput? invoiceFile = null, CancellationToken cancellationToken = default);
-    Task<ServiceResult<object?>> DeleteAsync(long id, CancellationToken cancellationToken = default);
+    Task<ServiceResult<VehicleMaintenanceRecordDto>> UpdateAsync(long id, UpdateVehicleMaintenanceRecordRequest request, FileUploadInput? invoiceFile = null, CancellationToken cancellationToken = default, long? expectedTenantId = null);
+    Task<ServiceResult<object?>> DeleteAsync(long id, CancellationToken cancellationToken = default, long? expectedTenantId = null);
 }

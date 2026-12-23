@@ -5,11 +5,14 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Any;
 using Microsoft.OpenApi.Models;
 using TRAMSAPI.Application;
+using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs.Common;
+using TRAMSAPI.Application.DTOs.System;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Application.Serialization;
 using TRAMSAPI.Infrastructure;
@@ -279,25 +282,24 @@ app.UseMiddleware<ActiveAccountValidationMiddleware>();
 app.UseAuthorization();
 
 // Health check endpoint to verify database connectivity and seed data
-app.MapGet("/api/health", async (ApplicationDbContext db, CancellationToken ct) =>
+app.MapGet("/api/health", async (ApplicationDbContext db, IMemoryCache cache, CancellationToken ct) =>
 {
-    var snapshot = await db.TablesList
+    var adminUser = await db.Users
         .AsNoTracking()
-        .Select(t => new
-        {
-            TableCount = db.TablesList.Count(),
-            AdminUser = db.Users
-                .Select(u => new { u.UserId, u.Name, u.Email, u.IsActive })
-                .FirstOrDefault()
-        })
+        .OrderBy(u => u.UserId)
+        .Select(u => new { u.UserId, u.Name, u.Email, u.IsActive })
         .FirstOrDefaultAsync(ct);
+
+    var tableCount = cache.TryGetValue<IReadOnlyList<TableListDto>>(CacheKeys.TableListAll(), out var tables) && tables != null
+        ? tables.Count
+        : await db.TablesList.AsNoTracking().CountAsync(ct);
 
     return Results.Ok(new
     {
         status = "Healthy",
         databaseConnected = true,
-        totalTablesSeeded = snapshot?.TableCount ?? 0,
-        seededAdminUser = snapshot?.AdminUser
+        totalTablesSeeded = tableCount,
+        seededAdminUser = adminUser
     });
 })
 .WithName("HealthCheck")

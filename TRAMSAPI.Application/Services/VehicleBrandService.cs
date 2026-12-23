@@ -46,7 +46,7 @@ public class VehicleBrandService : BaseService, IVehicleBrandService
             };
 
             var created = await _repository.CreateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, targetTenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, targetTenantId, CacheScope);
             return ServiceResult<VehicleBrandResponseDto>.Created(MapToResponse(created), "Vehicle brand created successfully.");
         }, "creating vehicle brand");
 
@@ -107,7 +107,7 @@ public class VehicleBrandService : BaseService, IVehicleBrandService
                 entity.IsDelete = true;
 
             var updated = await _repository.UpdateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, entity.TenantId, CacheScope);
             return ServiceResult<VehicleBrandResponseDto>.Ok(MapToResponse(updated), "Vehicle brand updated successfully.");
         }, $"updating vehicle brand {id}");
 
@@ -123,7 +123,7 @@ public class VehicleBrandService : BaseService, IVehicleBrandService
 
             var deleted = await _repository.DeleteAsync(id, existing.TenantId);
             if (deleted)
-                VersionedCacheHelper.InvalidateLookup(_memoryCache, existing.TenantId, CacheScope);
+                TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, existing.TenantId, CacheScope);
             return deleted
                 ? ServiceResult<bool>.Ok(true, "Vehicle brand deleted successfully.")
                 : ServiceResult<bool>.NotFound($"Vehicle brand with ID {id} not found.");

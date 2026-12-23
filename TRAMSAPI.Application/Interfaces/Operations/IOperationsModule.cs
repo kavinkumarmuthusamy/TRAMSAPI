@@ -1,8 +1,16 @@
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Operations;
 using TRAMSAPI.Domain.Entities;
+using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Application.Interfaces;
+
+public sealed record RateCardReferenceValidationResult(
+    bool VehicleTypeExists,
+    bool VehicleExists,
+    bool ImplementMasterExists,
+    bool ImplementAssetExists,
+    bool CustomerExists);
 
 public interface IOperationsRepository
 {
@@ -24,7 +32,9 @@ public interface IOperationsRepository
     Task<bool> HasActiveAmountTallyForJobAsync(long tenantId, long jobId, CancellationToken ct = default);
     Task<RateCard?> GetJobVehicleLogRateCardAsync(long tenantId, long jobId, long jobVehicleLogId, CancellationToken ct = default);
     Task<(bool VehicleConflict, bool ImplementConflict)> GetInProgressAssetConflictAsync(long tenantId, long vehicleId, long? implementAssetId, DateTime? startTimeUtc, DateTime? endTimeUtc, long? excludeJobId = null, CancellationToken ct = default);
+    Task<IReadOnlyList<(long VehicleId, long? ImplementAssetId, DateTime? StartTime, DateTime? EndTime)>> GetInProgressAssetLogsAsync(long tenantId, IReadOnlyCollection<long> vehicleIds, IReadOnlyCollection<long> implementAssetIds, long? excludeJobId = null, CancellationToken ct = default);
     Task<string?> GetScheduledVehicleConflictJobKeyAsync(long tenantId, long vehicleId, DateOnly workDate, long? excludeJobId = null, CancellationToken ct = default);
+    Task<Dictionary<(long VehicleId, DateOnly WorkDate), string>> GetScheduledVehicleConflictsBatchAsync(long tenantId, IReadOnlyCollection<long> vehicleIds, IReadOnlyCollection<DateOnly> workDates, long? excludeJobId = null, CancellationToken ct = default);
     Task SyncAssetAssignedStatusesAsync(long tenantId, IReadOnlyCollection<long> vehicleIds, IReadOnlyCollection<long> implementAssetIds, CancellationToken ct = default);
     Task<Job> AddJobAsync(Job entity, CancellationToken ct = default);
     Task UpdateJobAsync(Job entity, IReadOnlyList<JobVehicleLog>? newLogs = null, CancellationToken ct = default);
@@ -53,6 +63,8 @@ public interface IOperationsRepository
     Task<Dictionary<long, Vehicle>> GetVehiclesByIdsAsync(long tenantId, IReadOnlyCollection<long> vehicleIds, CancellationToken ct = default);
     Task<Dictionary<long, ImplementAsset>> GetImplementAssetsByIdsAsync(long tenantId, IReadOnlyCollection<long> implementAssetIds, CancellationToken ct = default);
     Task<HashSet<long>> GetCompatibleImplementIdsAsync(long tenantId, long vehicleTypeId, IReadOnlyCollection<long> implementAssetIds, CancellationToken ct = default);
+    Task<Dictionary<long, HashSet<long>>> GetCompatibleImplementIdsByVehicleTypesAsync(long tenantId, IReadOnlyCollection<long> vehicleTypeIds, IReadOnlyCollection<long> implementAssetIds, CancellationToken ct = default);
+    Task<RateCardReferenceValidationResult> ValidateRateCardReferencesAsync(long tenantId, long? vehicleTypeId, long? vehicleId, long? implementMasterId, long? implementAssetId, long? customerId, CancellationToken ct = default);
     Task<ImplementAsset?> GetImplementAssetByIdAsync(long tenantId, long implementAssetId, CancellationToken ct = default);
     Task<IReadOnlyList<JobImplementOptionDto>> GetCompatibleImplementsAsync(long tenantId, long vehicleTypeId, CancellationToken ct = default);
     Task<IReadOnlyList<RateCard>> GetRateCardsForVehicleSetupAsync(long tenantId, long vehicleId, long vehicleTypeId, long? implementAssetId, long? implementMasterId = null, long? customerId = null, CancellationToken ct = default);

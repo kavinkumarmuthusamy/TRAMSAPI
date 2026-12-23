@@ -107,7 +107,7 @@ public class ExpenseCategoryService : BaseService, IExpenseCategoryService
             };
 
             var created = await _repository.AddAsync(category);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, tenantId, CacheScope);
+            TramsCacheInvalidator.OnExpenseCategoryChanged(_memoryCache, tenantId);
             return ServiceResult<ExpenseCategoryDto>.Created(MapToDto(created), "Expense category created successfully.");
         }, "creating the expense category");
 
@@ -147,7 +147,7 @@ public class ExpenseCategoryService : BaseService, IExpenseCategoryService
             category.IsActive = request.IsActive;
 
             await _repository.UpdateAsync(category);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, category.TenantId, CacheScope);
+            TramsCacheInvalidator.OnExpenseCategoryChanged(_memoryCache, category.TenantId);
             return ServiceResult<ExpenseCategoryDto>.Ok(MapToDto(category), "Expense category updated successfully.");
         }, "updating the expense category");
 
@@ -178,7 +178,7 @@ public class ExpenseCategoryService : BaseService, IExpenseCategoryService
             }
 
             await _repository.DeleteAsync(category);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, category.TenantId, CacheScope);
+            TramsCacheInvalidator.OnExpenseCategoryChanged(_memoryCache, category.TenantId);
             return ServiceResult<bool>.Ok(true, "Expense category deleted successfully.");
         }, "deleting the expense category");
 

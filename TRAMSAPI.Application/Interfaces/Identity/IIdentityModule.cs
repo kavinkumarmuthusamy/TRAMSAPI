@@ -43,10 +43,19 @@ public interface IIdentityRepository
     // Drivers
     Task<(IReadOnlyList<DriverOperatorDetail> Items, int TotalCount)> GetPagedDriversAsync(long tenantId, DriverFilterDto filter, CancellationToken ct = default);
     Task<DriverOperatorDetail?> GetDriverByIdAsync(long tenantId, long driverOperatorId, CancellationToken ct = default);
+    Task<DriverCreationCheckResult> GetDriverCreationCheckAsync(long tenantId, long userId, CancellationToken ct = default);
     Task<bool> DriverExistsForUserAsync(long tenantId, long userId, long? excludeDriverId = null, CancellationToken ct = default);
     Task<DriverOperatorDetail> AddDriverAsync(DriverOperatorDetail driver, CancellationToken ct = default);
+    Task<DriverOperatorDetail> AddDriverWithoutReloadAsync(DriverOperatorDetail driver, CancellationToken ct = default);
     Task UpdateDriverAsync(DriverOperatorDetail driver, CancellationToken ct = default);
 }
+
+public sealed record DriverCreationCheckResult(
+    bool UserExists,
+    string? UserName,
+    string? UserEmail,
+    string? UserPhoneNo,
+    bool DriverAlreadyExists);
 
 public interface ITenantService
 {

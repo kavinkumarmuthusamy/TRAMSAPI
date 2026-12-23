@@ -124,11 +124,12 @@ public class VehicleMaintenanceRecordsController : ApiControllerBase
         FileUploadInput? invoiceFile,
         CancellationToken cancellationToken)
     {
-        var existing = await _recordService.GetByIdAsync(id, cancellationToken);
-        if (existing.Response.Data != null && !TryResolveTenantId(existing.Response.Data.TenantId, out _, out var error))
-            return error!;
-
-        var result = await _recordService.UpdateAsync(id, request, invoiceFile, cancellationToken);
+        var result = await _recordService.UpdateAsync(
+            id,
+            request,
+            invoiceFile,
+            cancellationToken,
+            IsDeveloper ? null : CurrentUser.TenantId);
         return FromServiceResult(result);
     }
 
@@ -137,11 +138,10 @@ public class VehicleMaintenanceRecordsController : ApiControllerBase
         long id,
         CancellationToken cancellationToken)
     {
-        var existing = await _recordService.GetByIdAsync(id, cancellationToken);
-        if (existing.Response.Data != null && !TryResolveTenantId(existing.Response.Data.TenantId, out _, out var error))
-            return error!;
-
-        var result = await _recordService.DeleteAsync(id, cancellationToken);
+        var result = await _recordService.DeleteAsync(
+            id,
+            cancellationToken,
+            IsDeveloper ? null : CurrentUser.TenantId);
         return FromServiceResult(result);
     }
 }

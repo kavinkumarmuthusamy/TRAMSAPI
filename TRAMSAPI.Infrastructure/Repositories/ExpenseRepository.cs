@@ -128,7 +128,7 @@ public class ExpenseRepository : IExpenseRepository
             nameof(GetMaintenanceRecordAsync),
             tenantId);
 
-    public Task<string?> ValidateExpenseReferencesAsync(
+    public async Task<string?> ValidateExpenseReferencesAsync(
         long tenantId,
         long expenseCategoryId,
         bool isForVehicle,
@@ -136,20 +136,53 @@ public class ExpenseRepository : IExpenseRepository
         long? implementAssetId,
         long? vehicleMaintenanceRecordId,
         long? currentCategoryId) =>
-        ExecuteAsync<string?>(async () =>
+        (await ValidateExpenseReferencesWithNamesAsync(
+            tenantId,
+            expenseCategoryId,
+            isForVehicle,
+            vehicleId,
+            implementAssetId,
+            vehicleMaintenanceRecordId,
+            currentCategoryId)).Error;
+
+    public Task<ExpenseValidationResult> ValidateExpenseReferencesWithNamesAsync(
+        long tenantId,
+        long expenseCategoryId,
+        bool isForVehicle,
+        long? vehicleId,
+        long? implementAssetId,
+        long? vehicleMaintenanceRecordId,
+        long? currentCategoryId) =>
+        ExecuteAsync(async () =>
         {
+            if (vehicleId.HasValue && implementAssetId.HasValue)
+                return new ExpenseValidationResult("An expense cannot be linked to both a Vehicle and an Implement Asset simultaneously.", null, null, null, null);
+
+            if (!isForVehicle && (vehicleId.HasValue || vehicleMaintenanceRecordId.HasValue))
+                return new ExpenseValidationResult("VehicleId and VehicleMaintenanceRecordId can only be set when IsForVehicle is true.", null, null, null, null);
+
+            if (isForVehicle && implementAssetId.HasValue)
+                return new ExpenseValidationResult("ImplementAssetId cannot be set when IsForVehicle is true.", null, null, null, null);
+
             var check = await _context.ExpenseCategories
                 .AsNoTracking()
                 .Where(c => (c.TenantId == tenantId || c.TenantId == 0) && c.ExpenseCategoryId == expenseCategoryId)
                 .Select(c => new
                 {
                     CategoryActive = c.IsActive,
-                    VehicleExists = vehicleId.HasValue
-                        ? _context.Vehicles.Any(v => v.TenantId == tenantId && v.VehicleId == vehicleId.Value)
-                        : true,
-                    ImplementExists = implementAssetId.HasValue
-                        ? _context.ImplementAssets.Any(a => a.TenantId == tenantId && a.ImplementAssetId == implementAssetId.Value)
-                        : true,
+                    c.CategoryName,
+                    VehicleNumber = vehicleId.HasValue
+                        ? _context.Vehicles
+                            .Where(v => v.TenantId == tenantId && v.VehicleId == vehicleId.Value)
+                            .Select(v => v.VehicleNumber)
+                            .FirstOrDefault()
+                        : null,
+                    Implement = implementAssetId.HasValue
+                        ? _context.ImplementAssets
+                            .Where(a => a.TenantId == tenantId && a.ImplementAssetId == implementAssetId.Value)
+                            .Select(a => new { a.ImplementCode, a.Name })
+                            .FirstOrDefault()
+                        : null,
                     MaintVehicleId = vehicleMaintenanceRecordId.HasValue
                         ? _context.VehicleMaintenanceRecords
                             .Where(m => m.TenantId == tenantId && m.VehicleMaintenanceRecordId == vehicleMaintenanceRecordId.Value)
@@ -160,37 +193,33 @@ public class ExpenseRepository : IExpenseRepository
                 .FirstOrDefaultAsync();
 
             if (check == null)
-                return "Invalid expense category.";
+                return new ExpenseValidationResult("Invalid expense category.", null, null, null, null);
 
             if (!check.CategoryActive && expenseCategoryId != currentCategoryId)
-                return "Selected expense category is inactive.";
+                return new ExpenseValidationResult("Selected expense category is inactive.", null, null, null, null);
 
-            if (vehicleId.HasValue && implementAssetId.HasValue)
-                return "An expense cannot be linked to both a Vehicle and an Implement Asset simultaneously.";
+            if (vehicleId.HasValue && check.VehicleNumber == null)
+                return new ExpenseValidationResult("Invalid vehicle.", null, null, null, null);
 
-            if (!isForVehicle && (vehicleId.HasValue || vehicleMaintenanceRecordId.HasValue))
-                return "VehicleId and VehicleMaintenanceRecordId can only be set when IsForVehicle is true.";
-
-            if (isForVehicle && implementAssetId.HasValue)
-                return "ImplementAssetId cannot be set when IsForVehicle is true.";
-
-            if (vehicleId.HasValue && !check.VehicleExists)
-                return "Invalid vehicle.";
-
-            if (implementAssetId.HasValue && !check.ImplementExists)
-                return "Invalid implement asset.";
+            if (implementAssetId.HasValue && check.Implement == null)
+                return new ExpenseValidationResult("Invalid implement asset.", null, null, null, null);
 
             if (vehicleMaintenanceRecordId.HasValue)
             {
                 if (!check.MaintVehicleId.HasValue)
-                    return "Invalid vehicle maintenance record.";
+                    return new ExpenseValidationResult("Invalid vehicle maintenance record.", null, null, null, null);
 
                 if (vehicleId.HasValue && check.MaintVehicleId.Value != vehicleId.Value)
-                    return "The specified maintenance record does not belong to the selected vehicle.";
+                    return new ExpenseValidationResult("The specified maintenance record does not belong to the selected vehicle.", null, null, null, null);
             }
 
-            return null;
-        }, nameof(ValidateExpenseReferencesAsync), tenantId);
+            return new ExpenseValidationResult(
+                null,
+                check.CategoryName,
+                check.VehicleNumber,
+                check.Implement?.ImplementCode,
+                check.Implement?.Name);
+        }, nameof(ValidateExpenseReferencesWithNamesAsync), tenantId);
 
     public Task<Expense> AddAsync(Expense expense) =>
         ExecuteAsync(async () =>
@@ -200,6 +229,14 @@ public class ExpenseRepository : IExpenseRepository
 
             return (await GetByIdAsync(expense.TenantId, expense.ExpenseId))!;
         }, nameof(AddAsync), expense.TenantId);
+
+    public Task<Expense> AddWithoutReloadAsync(Expense expense) =>
+        ExecuteAsync(async () =>
+        {
+            await _context.Expenses.AddAsync(expense);
+            await _context.SaveChangesAsync();
+            return expense;
+        }, nameof(AddWithoutReloadAsync), expense.TenantId);
 
     public Task UpdateAsync(Expense expense) =>
         ExecuteAsync(async () =>

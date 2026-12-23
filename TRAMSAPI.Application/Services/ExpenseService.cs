@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Expenses;
 using TRAMSAPI.Application.DTOs.Uploads;
@@ -12,16 +14,19 @@ public class ExpenseService : BaseService, IExpenseService
     private readonly IExpenseRepository _repository;
     private readonly ICurrentUser _currentUser;
     private readonly ICloudinaryService _cloudinary;
+    private readonly IMemoryCache _memoryCache;
 
     public ExpenseService(
         IExpenseRepository repository,
         ICurrentUser currentUser,
         ICloudinaryService cloudinary,
+        IMemoryCache memoryCache,
         ILogger<ExpenseService> logger) : base(logger)
     {
         _repository = repository;
         _currentUser = currentUser;
         _cloudinary = cloudinary;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<ExpenseDto>>> GetAllAsync(ExpenseFilterDto filter) =>
@@ -38,13 +43,23 @@ public class ExpenseService : BaseService, IExpenseService
             }
 
             var tenantId = ResolveTenantId(filter.TenantId);
-            var (items, totalCount) = await _repository.GetPagedAsync(tenantId, filter);
+            var suffix = $"p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:c{filter.ExpenseCategoryId}:v{filter.VehicleId}:i{filter.ImplementAssetId}:m{filter.VehicleMaintenanceRecordId}:fv{filter.IsForVehicle}:pm{filter.PaymentMode?.Trim().ToLowerInvariant()}:f{filter.FromDate}:t{filter.ToDate}:q{filter.NormalizedSearch}";
 
-            var result = PagedResultDto<ExpenseDto>.Create(
-                items.Select(MapToDto).ToList(),
-                totalCount,
-                filter.NormalizedPageNumber,
-                filter.NormalizedPageSize);
+            var result = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Expenses,
+                tenantId,
+                async () =>
+                {
+                    var (items, totalCount) = await _repository.GetPagedAsync(tenantId, filter);
+                    return PagedResultDto<ExpenseDto>.Create(
+                        items.Select(e => MapToDto(e)).ToList(),
+                        totalCount,
+                        filter.NormalizedPageNumber,
+                        filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch, VersionedCacheHelper.SignedReadTtl),
+                suffix);
 
             return ServiceResult<PagedResultDto<ExpenseDto>>.Ok(result);
         }, "fetching expenses");
@@ -58,13 +73,24 @@ public class ExpenseService : BaseService, IExpenseService
             }
 
             var tenantId = ResolveTenantId(null);
-            var expense = await _repository.GetByIdAsync(tenantId, id);
-            if (expense == null)
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Expenses,
+                tenantId,
+                async () =>
+                {
+                    var expense = await _repository.GetByIdAsync(tenantId, id);
+                    return expense == null ? null : MapToDto(expense);
+                },
+                VersionedCacheHelper.SignedReadTtl,
+                $"id:{id}");
+
+            if (dto == null)
             {
                 return ServiceResult<ExpenseDto>.NotFound("Expense not found.");
             }
 
-            return ServiceResult<ExpenseDto>.Ok(MapToDto(expense));
+            return ServiceResult<ExpenseDto>.Ok(dto);
         }, "fetching the expense");
 
     public Task<ServiceResult<ExpenseSummaryDto>> GetSummaryAsync(ExpenseFilterDto filter) =>
@@ -81,7 +107,16 @@ public class ExpenseService : BaseService, IExpenseService
             }
 
             var tenantId = ResolveTenantId(filter.TenantId);
-            var summary = await _repository.GetSummaryAsync(tenantId, filter);
+            var suffix = $"sum:c{filter.ExpenseCategoryId}:v{filter.VehicleId}:i{filter.ImplementAssetId}:m{filter.VehicleMaintenanceRecordId}:fv{filter.IsForVehicle}:pm{filter.PaymentMode?.Trim().ToLowerInvariant()}:f{filter.FromDate}:t{filter.ToDate}:q{filter.NormalizedSearch}";
+
+            var summary = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Expenses,
+                tenantId,
+                () => _repository.GetSummaryAsync(tenantId, filter),
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+
             return ServiceResult<ExpenseSummaryDto>.Ok(summary);
         }, "fetching the expense summary");
 
@@ -95,7 +130,7 @@ public class ExpenseService : BaseService, IExpenseService
 
             var tenantId = ResolveTenantId(null);
 
-            var validationError = await ValidateExpenseReferencesAsync(
+            var validation = await _repository.ValidateExpenseReferencesWithNamesAsync(
                 tenantId,
                 request.ExpenseCategoryId,
                 request.IsForVehicle,
@@ -104,9 +139,9 @@ public class ExpenseService : BaseService, IExpenseService
                 request.VehicleMaintenanceRecordId,
                 currentCategoryId: null);
 
-            if (validationError != null)
+            if (validation.Error != null)
             {
-                return ServiceResult<ExpenseDto>.BadRequest(validationError);
+                return ServiceResult<ExpenseDto>.BadRequest(validation.Error);
             }
 
             var uploadedUrls = new List<string>();
@@ -135,8 +170,9 @@ public class ExpenseService : BaseService, IExpenseService
                     CreatedBy = _currentUser.UserId.Value
                 };
 
-                var created = await _repository.AddAsync(expense);
-                return ServiceResult<ExpenseDto>.Created(MapToDto(created), "Expense created successfully.");
+                var created = await _repository.AddWithoutReloadAsync(expense);
+                TramsCacheInvalidator.OnExpenseChanged(_memoryCache, tenantId);
+                return ServiceResult<ExpenseDto>.Created(MapToDto(created, validation), "Expense created successfully.");
             }
             catch
             {
@@ -160,7 +196,7 @@ public class ExpenseService : BaseService, IExpenseService
                 return ServiceResult<ExpenseDto>.NotFound("Expense not found.");
             }
 
-            var validationError = await ValidateExpenseReferencesAsync(
+            var validation = await _repository.ValidateExpenseReferencesWithNamesAsync(
                 tenantId,
                 request.ExpenseCategoryId,
                 request.IsForVehicle,
@@ -169,9 +205,9 @@ public class ExpenseService : BaseService, IExpenseService
                 request.VehicleMaintenanceRecordId,
                 currentCategoryId: expense.ExpenseCategoryId);
 
-            if (validationError != null)
+            if (validation.Error != null)
             {
-                return ServiceResult<ExpenseDto>.BadRequest(validationError);
+                return ServiceResult<ExpenseDto>.BadRequest(validation.Error);
             }
 
             var uploadedUrls = new List<string>();
@@ -194,6 +230,7 @@ public class ExpenseService : BaseService, IExpenseService
                 expense.Description = NormalizeOptional(request.Description);
 
                 await _repository.UpdateAsync(expense);
+                TramsCacheInvalidator.OnExpenseChanged(_memoryCache, tenantId);
             }
             catch
             {
@@ -202,8 +239,7 @@ public class ExpenseService : BaseService, IExpenseService
             }
 
             await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess);
-            var updated = await _repository.GetByIdAsync(tenantId, id);
-            return ServiceResult<ExpenseDto>.Ok(MapToDto(updated!), "Expense updated successfully.");
+            return ServiceResult<ExpenseDto>.Ok(MapToDto(expense, validation), "Expense updated successfully.");
         }, "updating the expense");
 
     public Task<ServiceResult<bool>> DeleteAsync(long id) =>
@@ -222,6 +258,7 @@ public class ExpenseService : BaseService, IExpenseService
             }
 
             await _repository.DeleteAsync(expense);
+            TramsCacheInvalidator.OnExpenseChanged(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Expense deleted successfully.");
         }, "deleting the expense");
 
@@ -233,35 +270,18 @@ public class ExpenseService : BaseService, IExpenseService
             : _currentUser.TenantId!.Value;
     }
 
-    private Task<string?> ValidateExpenseReferencesAsync(
-        long tenantId,
-        long expenseCategoryId,
-        bool isForVehicle,
-        long? vehicleId,
-        long? implementAssetId,
-        long? vehicleMaintenanceRecordId,
-        long? currentCategoryId) =>
-        _repository.ValidateExpenseReferencesAsync(
-            tenantId,
-            expenseCategoryId,
-            isForVehicle,
-            vehicleId,
-            implementAssetId,
-            vehicleMaintenanceRecordId,
-            currentCategoryId);
-
-    private ExpenseDto MapToDto(Expense expense) => new()
+    private ExpenseDto MapToDto(Expense expense, ExpenseValidationResult? resolved = null) => new()
     {
         ExpenseId = expense.ExpenseId,
         TenantId = expense.TenantId,
         ExpenseCategoryId = expense.ExpenseCategoryId,
-        CategoryName = expense.ExpenseCategory?.CategoryName,
+        CategoryName = resolved?.CategoryName ?? expense.ExpenseCategory?.CategoryName,
         IsForVehicle = expense.IsForVehicle,
         VehicleId = expense.VehicleId,
-        VehicleNumber = expense.Vehicle?.VehicleNumber,
+        VehicleNumber = resolved?.VehicleNumber ?? expense.Vehicle?.VehicleNumber,
         ImplementAssetId = expense.ImplementAssetId,
-        ImplementCode = expense.ImplementAsset?.ImplementCode,
-        ImplementName = expense.ImplementAsset?.Name,
+        ImplementCode = resolved?.ImplementCode ?? expense.ImplementAsset?.ImplementCode,
+        ImplementName = resolved?.ImplementName ?? expense.ImplementAsset?.Name,
         VehicleMaintenanceRecordId = expense.VehicleMaintenanceRecordId,
         ExpenseDate = expense.ExpenseDate,
         Title = expense.Title,

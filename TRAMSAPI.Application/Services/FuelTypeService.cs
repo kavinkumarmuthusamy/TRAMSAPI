@@ -45,7 +45,7 @@ public class FuelTypeService : BaseService, IFuelTypeService
             };
 
             var created = await _repository.CreateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, targetTenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, targetTenantId, CacheScope);
             return ServiceResult<FuelTypeResponseDto>.Created(MapToResponse(created), "Fuel type created successfully.");
         }, "creating fuel type");
 
@@ -103,7 +103,7 @@ public class FuelTypeService : BaseService, IFuelTypeService
                 entity.IsDelete = true;
 
             var updated = await _repository.UpdateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, entity.TenantId, CacheScope);
             return ServiceResult<FuelTypeResponseDto>.Ok(MapToResponse(updated), "Fuel type updated successfully.");
         }, $"updating fuel type {id}");
 
@@ -119,7 +119,7 @@ public class FuelTypeService : BaseService, IFuelTypeService
 
             var deleted = await _repository.DeleteAsync(id, existing.TenantId);
             if (deleted)
-                VersionedCacheHelper.InvalidateLookup(_memoryCache, existing.TenantId, CacheScope);
+                TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, existing.TenantId, CacheScope);
             return deleted
                 ? ServiceResult<bool>.Ok(true, "Fuel type deleted successfully.")
                 : ServiceResult<bool>.NotFound($"Fuel type with ID {id} not found.");

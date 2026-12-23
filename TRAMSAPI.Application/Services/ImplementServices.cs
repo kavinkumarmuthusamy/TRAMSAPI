@@ -82,7 +82,7 @@ public class ImplementationMasterService : BaseService, IImplementationMasterSer
             };
 
             var created = await _repo.AddMasterAsync(entity, ct);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, tenantId, MastersScope);
+            TramsCacheInvalidator.OnImplementMasterChanged(_memoryCache, tenantId);
             var typeNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
                 _memoryCache, VehicleTypesScope, tenantId, () => _repo.GetVehicleTypeNamesAsync(tenantId, ct), suffix: "names");
             return ServiceResult<ImplementationMasterDto>.Created(MapMaster(created, typeNames), "Implementation master created successfully.");
@@ -116,7 +116,9 @@ public class ImplementationMasterService : BaseService, IImplementationMasterSer
             entity.IsActive = request.IsActive;
 
             await _repo.UpdateMasterAsync(entity, ct);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, MastersScope);
+            TramsCacheInvalidator.OnImplementMasterChanged(_memoryCache, entity.TenantId);
+            if (entity.TenantId == 0 && tenantId > 0)
+                TramsCacheInvalidator.OnImplementMasterChanged(_memoryCache, tenantId);
             var typeNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
                 _memoryCache, VehicleTypesScope, tenantId, () => _repo.GetVehicleTypeNamesAsync(tenantId, ct), suffix: "names");
             return ServiceResult<ImplementationMasterDto>.Ok(MapMaster(entity, typeNames), "Implementation master updated successfully.");
@@ -135,7 +137,9 @@ public class ImplementationMasterService : BaseService, IImplementationMasterSer
             entity.IsDelete = true;
             entity.IsActive = false;
             await _repo.UpdateMasterAsync(entity, ct);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, MastersScope);
+            TramsCacheInvalidator.OnImplementMasterChanged(_memoryCache, entity.TenantId);
+            if (entity.TenantId == 0 && tenantId > 0)
+                TramsCacheInvalidator.OnImplementMasterChanged(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Implementation master deleted successfully.");
         }, $"deleting implementation master {id}");
 
@@ -179,30 +183,61 @@ public class ImplementAssetService : BaseService, IImplementAssetService
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedAssetsAsync(tenantId, filter, ct);
-            var masterNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
-                _memoryCache, MastersScope, tenantId, () => _repo.GetMasterNamesAsync(tenantId, ct), suffix: "names");
+            var suffix = $"m{filter.ImplementMasterId}:st{filter.Status}:o{filter.OwnershipType}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.ImplementAssets,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedAssetsAsync(tenantId, filter, ct);
+                    var masterNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                        _memoryCache, MastersScope, tenantId, () => _repo.GetMasterNamesAsync(tenantId, ct), suffix: "names");
 
-            var dtos = items.Select(a => MapAsset(a, masterNames)).ToList();
-            return ServiceResult<PagedResultDto<ImplementAssetDto>>.Ok(
-                PagedResultDto<ImplementAssetDto>.Create(dtos, total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+                    var dtos = items.Select(a => MapAsset(a, masterNames)).ToList();
+                    return PagedResultDto<ImplementAssetDto>.Create(dtos, total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch),
+                suffix);
+
+            return ServiceResult<PagedResultDto<ImplementAssetDto>>.Ok(paged);
         }, "retrieving implement assets");
 
     public Task<ServiceResult<ImplementAssetDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var entity = await _repo.GetAssetByIdAsync(tenantId, id, ct);
-            if (entity == null)
-                return ServiceResult<ImplementAssetDto>.NotFound($"Implement asset {id} not found.");
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.ImplementAssets,
+                tenantId,
+                async () =>
+                {
+                    var entity = await _repo.GetAssetByIdAsync(tenantId, id, ct);
+                    if (entity == null)
+                        return null;
 
-            var masterNames = await _repo.GetMasterNamesAsync(tenantId, ct);
-            return ServiceResult<ImplementAssetDto>.Ok(MapAsset(entity, masterNames));
+                    var masterNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                        _memoryCache, MastersScope, tenantId, () => _repo.GetMasterNamesAsync(tenantId, ct), suffix: "names");
+                    return MapAsset(entity, masterNames);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
+            return dto == null
+                ? ServiceResult<ImplementAssetDto>.NotFound($"Implement asset {id} not found.")
+                : ServiceResult<ImplementAssetDto>.Ok(dto);
         }, $"retrieving implement asset {id}");
 
     public Task<ServiceResult<string>> GetNextCodeAsync(long tenantId, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var nextCode = await _repo.GetNextImplementCodeAsync(tenantId, ct);
+            var nextCode = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.ImplementAssets,
+                tenantId,
+                () => _repo.GetNextImplementCodeAsync(tenantId, ct),
+                VersionedCacheHelper.DefaultReadTtl,
+                "next-code");
             return ServiceResult<string>.Ok(nextCode);
         }, "retrieving next implement code");
 
@@ -214,8 +249,10 @@ public class ImplementAssetService : BaseService, IImplementAssetService
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            if (request.ImplementMasterId.HasValue &&
-                await _repo.GetMasterByIdAsync(tenantId, request.ImplementMasterId.Value, ct) == null)
+            var masterNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache, MastersScope, tenantId, () => _repo.GetMasterNamesAsync(tenantId, ct), suffix: "names");
+
+            if (request.ImplementMasterId.HasValue && !masterNames.ContainsKey(request.ImplementMasterId.Value))
             {
                 return ServiceResult<ImplementAssetDto>.NotFound($"Implementation master {request.ImplementMasterId} not found.");
             }
@@ -240,7 +277,7 @@ public class ImplementAssetService : BaseService, IImplementAssetService
                 };
 
                 var created = await _repo.AddAssetAsync(entity, ct);
-                var masterNames = await _repo.GetMasterNamesAsync(tenantId, ct);
+                TramsCacheInvalidator.OnImplementAssetChanged(_memoryCache, tenantId);
                 return ServiceResult<ImplementAssetDto>.Created(MapAsset(created, masterNames), "Implement asset created successfully.");
             }
             catch
@@ -262,8 +299,10 @@ public class ImplementAssetService : BaseService, IImplementAssetService
             if (entity == null)
                 return ServiceResult<ImplementAssetDto>.NotFound($"Implement asset {id} not found.");
 
-            if (request.ImplementMasterId.HasValue &&
-                await _repo.GetMasterByIdAsync(tenantId, request.ImplementMasterId.Value, ct) == null)
+            var masterNames = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache, MastersScope, tenantId, () => _repo.GetMasterNamesAsync(tenantId, ct), suffix: "names");
+
+            if (request.ImplementMasterId.HasValue && !masterNames.ContainsKey(request.ImplementMasterId.Value))
             {
                 return ServiceResult<ImplementAssetDto>.NotFound($"Implementation master {request.ImplementMasterId} not found.");
             }
@@ -281,6 +320,7 @@ public class ImplementAssetService : BaseService, IImplementAssetService
                 entity.Description = NormalizeOptional(request.Description);
 
                 await _repo.UpdateAssetAsync(entity, ct);
+                TramsCacheInvalidator.OnImplementAssetChanged(_memoryCache, tenantId);
             }
             catch
             {
@@ -289,7 +329,6 @@ public class ImplementAssetService : BaseService, IImplementAssetService
             }
 
             await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, ct);
-            var masterNames = await _repo.GetMasterNamesAsync(tenantId, ct);
             return ServiceResult<ImplementAssetDto>.Ok(MapAsset(entity, masterNames), "Implement asset updated successfully.");
         }, $"updating implement asset {id}");
 
@@ -302,6 +341,7 @@ public class ImplementAssetService : BaseService, IImplementAssetService
 
             entity.IsDelete = true;
             await _repo.UpdateAssetAsync(entity, ct);
+            TramsCacheInvalidator.OnImplementAssetChanged(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Implement asset deleted successfully.");
         }, $"deleting implement asset {id}");
 

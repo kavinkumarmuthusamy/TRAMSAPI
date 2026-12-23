@@ -47,7 +47,7 @@ public class VehicleCategoryService : BaseService, IVehicleCategoryService
             };
 
             var created = await _repository.CreateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, targetTenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, targetTenantId, CacheScope);
             return ServiceResult<VehicleCategoryResponseDto>.Created(MapToResponse(created), "Vehicle category created successfully.");
         }, "creating vehicle category");
 
@@ -108,7 +108,7 @@ public class VehicleCategoryService : BaseService, IVehicleCategoryService
                 entity.IsDelete = true;
 
             var updated = await _repository.UpdateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, entity.TenantId, CacheScope);
             VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, DependentTypeCacheScope);
             return ServiceResult<VehicleCategoryResponseDto>.Ok(MapToResponse(updated), "Vehicle category updated successfully.");
         }, $"updating vehicle category {id}");
@@ -126,7 +126,7 @@ public class VehicleCategoryService : BaseService, IVehicleCategoryService
             var deleted = await _repository.DeleteAsync(id, existing.TenantId);
             if (deleted)
             {
-                VersionedCacheHelper.InvalidateLookup(_memoryCache, existing.TenantId, CacheScope);
+                TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, existing.TenantId, CacheScope);
                 VersionedCacheHelper.InvalidateLookup(_memoryCache, existing.TenantId, DependentTypeCacheScope);
             }
             return deleted

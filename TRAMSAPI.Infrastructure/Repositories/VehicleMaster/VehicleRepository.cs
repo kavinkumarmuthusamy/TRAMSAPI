@@ -88,28 +88,27 @@ public class VehicleRepository : IVehicleRepository
         return await PagedQueryHelper.ExecutePagedAsync(query, pageQuery, filter.NormalizedPageNumber);
     }
 
-    public async Task<Vehicle?> GetByIdAsync(long id, long tenantId)
+    public Task<Vehicle?> GetByIdAsync(long id, long tenantId, bool asNoTracking = true)
     {
-        return await _context.Vehicles
-            .Include(v => v.VehicleType)
-            .Include(v => v.Brand)
-            .Include(v => v.FuelType)
-            .AsNoTracking()
-            .FirstOrDefaultAsync(v => v.VehicleId == id && v.TenantId == tenantId);
+        IQueryable<Vehicle> query = _context.Vehicles;
+        if (asNoTracking)
+        {
+            query = query
+                .Include(v => v.VehicleType)
+                .Include(v => v.Brand)
+                .Include(v => v.FuelType)
+                .AsNoTracking();
+        }
+
+        return query.FirstOrDefaultAsync(v => v.VehicleId == id && v.TenantId == tenantId);
     }
 
     public async Task<Vehicle> UpdateAsync(Vehicle entity)
     {
-        _context.Vehicles.Update(entity);
+        if (_context.Entry(entity).State == EntityState.Detached)
+            _context.Vehicles.Update(entity);
         await _context.SaveChangesAsync();
-
-        // Reload with navigation properties
-        return await _context.Vehicles
-            .Include(v => v.VehicleType)
-            .Include(v => v.Brand)
-            .Include(v => v.FuelType)
-            .AsNoTracking()
-            .FirstAsync(v => v.VehicleId == entity.VehicleId);
+        return entity;
     }
 
     public async Task<bool> DeleteAsync(long id, long tenantId)
@@ -160,7 +159,7 @@ public class VehicleRepository : IVehicleRepository
                            f.Status == VehicleMasterStatus.Active);
     }
 
-    public async Task<(bool NumberExists, bool TypeExists, bool BrandExists, bool FuelExists)> ValidateVehicleReferencesAsync(
+    public async Task<VehicleReferenceValidationResult> ValidateVehicleReferencesAsync(
         string vehicleNumber,
         long vehicleTypeId,
         long vehicleBrandId,
@@ -177,21 +176,37 @@ public class VehicleRepository : IVehicleRepository
                     v.VehicleNumber.ToUpper() == normalizedNumber &&
                     v.TenantId == tenantId &&
                     (!excludeVehicleId.HasValue || v.VehicleId != excludeVehicleId.Value)),
-                TypeExists = _context.VehicleTypes.Any(t =>
-                    t.VehicleTypeId == vehicleTypeId &&
-                    (t.TenantId == tenantId || t.TenantId == 0) &&
-                    t.Status == VehicleMasterStatus.Active),
-                BrandExists = _context.VehicleBrands.Any(b =>
-                    b.VehicleBrandId == vehicleBrandId &&
-                    (b.TenantId == tenantId || b.TenantId == 0) &&
-                    b.Status == VehicleMasterStatus.Active),
-                FuelExists = _context.FuelTypes.Any(f =>
-                    f.FuelTypeId == fuelTypeId &&
-                    (f.TenantId == tenantId || f.TenantId == 0) &&
-                    f.Status == VehicleMasterStatus.Active)
+                TypeName = _context.VehicleTypes
+                    .Where(t =>
+                        t.VehicleTypeId == vehicleTypeId &&
+                        (t.TenantId == tenantId || t.TenantId == 0) &&
+                        t.Status == VehicleMasterStatus.Active)
+                    .Select(t => t.TypeName)
+                    .FirstOrDefault(),
+                BrandName = _context.VehicleBrands
+                    .Where(b =>
+                        b.VehicleBrandId == vehicleBrandId &&
+                        (b.TenantId == tenantId || b.TenantId == 0) &&
+                        b.Status == VehicleMasterStatus.Active)
+                    .Select(b => b.BrandName)
+                    .FirstOrDefault(),
+                FuelName = _context.FuelTypes
+                    .Where(f =>
+                        f.FuelTypeId == fuelTypeId &&
+                        (f.TenantId == tenantId || f.TenantId == 0) &&
+                        f.Status == VehicleMasterStatus.Active)
+                    .Select(f => f.FuelName)
+                    .FirstOrDefault()
             })
             .FirstAsync();
 
-        return (check.NumberExists, check.TypeExists, check.BrandExists, check.FuelExists);
+        return new VehicleReferenceValidationResult(
+            check.NumberExists,
+            check.TypeName != null,
+            check.TypeName,
+            check.BrandName != null,
+            check.BrandName,
+            check.FuelName != null,
+            check.FuelName);
     }
 }

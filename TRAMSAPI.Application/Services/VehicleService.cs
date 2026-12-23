@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Uploads;
@@ -11,15 +13,18 @@ public class VehicleService : BaseService, IVehicleService
 {
     private readonly IVehicleRepository _repository;
     private readonly ICloudinaryService _cloudinary;
+    private readonly IMemoryCache _memoryCache;
 
     public VehicleService(
         IVehicleRepository repository,
         ICloudinaryService cloudinary,
+        IMemoryCache memoryCache,
         ILogger<VehicleService> logger)
         : base(logger)
     {
         _repository = repository;
         _cloudinary = cloudinary;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<VehicleResponseDto>> CreateAsync(CreateVehicleDto dto, VehicleMediaFiles? files = null) =>
@@ -48,16 +53,17 @@ public class VehicleService : BaseService, IVehicleService
             var uploadedUrls = new List<string>();
             try
             {
-                var imageUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.Image, dto.ImageUrl, dto.TenantId, "vehicles", uploadedUrls);
-                var rcBookUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.RcBook, dto.RcBookUrl, dto.TenantId, "vehicle-documents", uploadedUrls);
-                var insuranceUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.Insurance, dto.InsuranceUrl, dto.TenantId, "vehicle-documents", uploadedUrls);
-                var fitnessCertUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.FitnessCert, dto.FitnessCertUrl, dto.TenantId, "vehicle-documents", uploadedUrls);
-                var permitUrl = await MediaUploadHelper.ResolveCreateUrlAsync(
-                    _cloudinary, files?.Permit, dto.PermitUrl, dto.TenantId, "vehicle-documents", uploadedUrls);
+                var urls = await MediaUploadHelper.ResolveCreateUrlsBatchAsync(
+                    _cloudinary,
+                    dto.TenantId,
+                    [
+                        (files?.Image, dto.ImageUrl, "vehicles"),
+                        (files?.RcBook, dto.RcBookUrl, "vehicle-documents"),
+                        (files?.Insurance, dto.InsuranceUrl, "vehicle-documents"),
+                        (files?.FitnessCert, dto.FitnessCertUrl, "vehicle-documents"),
+                        (files?.Permit, dto.PermitUrl, "vehicle-documents")
+                    ],
+                    uploadedUrls);
 
                 var entity = new Vehicle
                 {
@@ -75,19 +81,19 @@ public class VehicleService : BaseService, IVehicleService
                     IsImplement = dto.IsImplement,
                     OwnershipType = dto.OwnershipType,
                     VehicleStatus = dto.VehicleStatus,
-                    ImageUrl = imageUrl,
-                    RcBookUrl = rcBookUrl,
-                    InsuranceUrl = insuranceUrl,
-                    FitnessCertUrl = fitnessCertUrl,
-                    PermitUrl = permitUrl,
+                    ImageUrl = urls[0],
+                    RcBookUrl = urls[1],
+                    InsuranceUrl = urls[2],
+                    FitnessCertUrl = urls[3],
+                    PermitUrl = urls[4],
                     Description = NormalizeOptional(dto.Description),
                     CreatedAt = DateTime.UtcNow,
                     CreatedBy = dto.CreatedBy
                 };
 
                 var created = await _repository.CreateAsync(entity);
-                var loaded = await _repository.GetByIdAsync(created.VehicleId, dto.TenantId) ?? created;
-                return ServiceResult<VehicleResponseDto>.Created(MapToResponse(loaded), "Vehicle created successfully.");
+                TramsCacheInvalidator.OnVehicleChanged(_memoryCache, dto.TenantId);
+                return ServiceResult<VehicleResponseDto>.Created(MapToResponse(created, checks), "Vehicle created successfully.");
             }
             catch
             {
@@ -100,23 +106,45 @@ public class VehicleService : BaseService, IVehicleService
         ExecuteAsync(async () =>
         {
             var effectiveFilter = filter ?? new PaginationFilterDto();
-            var (items, totalCount) = await _repository.GetPagedAsync(tenantId, effectiveFilter);
+            var suffix = $"p{effectiveFilter.NormalizedPageNumber}:s{effectiveFilter.NormalizedPageSize}:q{effectiveFilter.NormalizedSearch}";
 
-            return ServiceResult<PagedResultDto<VehicleResponseDto>>.Ok(
-                PagedResultDto<VehicleResponseDto>.Create(
-                    items.Select(MapToResponse).ToList(),
-                    totalCount,
-                    effectiveFilter.NormalizedPageNumber,
-                    effectiveFilter.NormalizedPageSize));
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Vehicles,
+                tenantId,
+                async () =>
+                {
+                    var (items, totalCount) = await _repository.GetPagedAsync(tenantId, effectiveFilter);
+                    return PagedResultDto<VehicleResponseDto>.Create(
+                        items.Select(v => MapToResponse(v)).ToList(),
+                        totalCount,
+                        effectiveFilter.NormalizedPageNumber,
+                        effectiveFilter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(effectiveFilter.NormalizedSearch, VersionedCacheHelper.SignedReadTtl),
+                suffix);
+
+            return ServiceResult<PagedResultDto<VehicleResponseDto>>.Ok(paged);
         }, "retrieving vehicles");
 
     public Task<ServiceResult<VehicleResponseDto>> GetByIdAsync(long id, long tenantId) =>
         ExecuteAsync(async () =>
         {
-            var entity = await _repository.GetByIdAsync(id, tenantId);
-            return entity == null
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Vehicles,
+                tenantId,
+                async () =>
+                {
+                    var entity = await _repository.GetByIdAsync(id, tenantId, asNoTracking: true);
+                    return entity == null ? null : MapToResponse(entity);
+                },
+                VersionedCacheHelper.SignedReadTtl,
+                $"id:{id}");
+
+            return dto == null
                 ? ServiceResult<VehicleResponseDto>.NotFound($"Vehicle with ID {id} not found.")
-                : ServiceResult<VehicleResponseDto>.Ok(MapToResponse(entity));
+                : ServiceResult<VehicleResponseDto>.Ok(dto);
         }, $"retrieving vehicle {id}");
 
     public Task<ServiceResult<VehicleResponseDto>> UpdateAsync(long id, long tenantId, UpdateVehicleDto dto, VehicleMediaFiles? files = null) =>
@@ -126,7 +154,7 @@ public class VehicleService : BaseService, IVehicleService
             if (string.IsNullOrWhiteSpace(vehicleNumber))
                 return ServiceResult<VehicleResponseDto>.BadRequest("Vehicle number is required.");
 
-            var entity = await _repository.GetByIdAsync(id, tenantId);
+            var entity = await _repository.GetByIdAsync(id, tenantId, asNoTracking: false);
             if (entity == null)
                 return ServiceResult<VehicleResponseDto>.NotFound($"Vehicle with ID {id} not found.");
 
@@ -152,16 +180,24 @@ public class VehicleService : BaseService, IVehicleService
             Vehicle updated;
             try
             {
-                entity.ImageUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.Image, dto.ImageUrl, entity.ImageUrl, tenantId, "vehicles", uploadedUrls, urlsToDeleteOnSuccess);
-                entity.RcBookUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.RcBook, dto.RcBookUrl, entity.RcBookUrl, tenantId, "vehicle-documents", uploadedUrls, urlsToDeleteOnSuccess);
-                entity.InsuranceUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.Insurance, dto.InsuranceUrl, entity.InsuranceUrl, tenantId, "vehicle-documents", uploadedUrls, urlsToDeleteOnSuccess);
-                entity.FitnessCertUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.FitnessCert, dto.FitnessCertUrl, entity.FitnessCertUrl, tenantId, "vehicle-documents", uploadedUrls, urlsToDeleteOnSuccess);
-                entity.PermitUrl = await MediaUploadHelper.ResolveUpdateUrlAsync(
-                    _cloudinary, files?.Permit, dto.PermitUrl, entity.PermitUrl, tenantId, "vehicle-documents", uploadedUrls, urlsToDeleteOnSuccess);
+                var urls = await MediaUploadHelper.ResolveUpdateUrlsBatchAsync(
+                    _cloudinary,
+                    tenantId,
+                    [
+                        (files?.Image, dto.ImageUrl, entity.ImageUrl, "vehicles"),
+                        (files?.RcBook, dto.RcBookUrl, entity.RcBookUrl, "vehicle-documents"),
+                        (files?.Insurance, dto.InsuranceUrl, entity.InsuranceUrl, "vehicle-documents"),
+                        (files?.FitnessCert, dto.FitnessCertUrl, entity.FitnessCertUrl, "vehicle-documents"),
+                        (files?.Permit, dto.PermitUrl, entity.PermitUrl, "vehicle-documents")
+                    ],
+                    uploadedUrls,
+                    urlsToDeleteOnSuccess);
+
+                entity.ImageUrl = urls[0];
+                entity.RcBookUrl = urls[1];
+                entity.InsuranceUrl = urls[2];
+                entity.FitnessCertUrl = urls[3];
+                entity.PermitUrl = urls[4];
 
                 entity.VehicleTypeId = dto.VehicleTypeId;
                 entity.VehicleBrandId = dto.VehicleBrandId;
@@ -181,6 +217,7 @@ public class VehicleService : BaseService, IVehicleService
                 entity.UpdatedBy = dto.UpdatedBy;
 
                 updated = await _repository.UpdateAsync(entity);
+                TramsCacheInvalidator.OnVehicleChanged(_memoryCache, tenantId);
             }
             catch
             {
@@ -189,39 +226,30 @@ public class VehicleService : BaseService, IVehicleService
             }
 
             await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess);
-            return ServiceResult<VehicleResponseDto>.Ok(MapToResponse(updated), "Vehicle updated successfully.");
+            return ServiceResult<VehicleResponseDto>.Ok(MapToResponse(updated, checks), "Vehicle updated successfully.");
         }, $"updating vehicle {id}");
 
     public Task<ServiceResult<bool>> DeleteAsync(long id, long tenantId) =>
         ExecuteAsync(async () =>
         {
             var deleted = await _repository.DeleteAsync(id, tenantId);
+            if (deleted)
+                TramsCacheInvalidator.OnVehicleChanged(_memoryCache, tenantId);
             return deleted
                 ? ServiceResult<bool>.Ok(true, "Vehicle deleted successfully.")
                 : ServiceResult<bool>.NotFound($"Vehicle with ID {id} not found.");
         }, $"deleting vehicle {id}");
 
-    private async Task<string?> ValidateReferencesAsync(long vehicleTypeId, long vehicleBrandId, long fuelTypeId, long tenantId)
-    {
-        if (!await _repository.VehicleTypeExistsAsync(vehicleTypeId, tenantId))
-            return $"Vehicle type with ID {vehicleTypeId} not found.";
-        if (!await _repository.VehicleBrandExistsAsync(vehicleBrandId, tenantId))
-            return $"Vehicle brand with ID {vehicleBrandId} not found.";
-        if (!await _repository.FuelTypeExistsAsync(fuelTypeId, tenantId))
-            return $"Fuel type with ID {fuelTypeId} not found.";
-        return null;
-    }
-
-    private VehicleResponseDto MapToResponse(Vehicle entity) => new()
+    private VehicleResponseDto MapToResponse(Vehicle entity, VehicleReferenceValidationResult? resolved = null) => new()
     {
         VehicleId = entity.VehicleId,
         TenantId = entity.TenantId,
         VehicleTypeId = entity.VehicleTypeId,
-        TypeName = entity.VehicleType?.TypeName,
+        TypeName = resolved?.TypeName ?? entity.VehicleType?.TypeName,
         VehicleBrandId = entity.VehicleBrandId,
-        BrandName = entity.Brand?.BrandName,
+        BrandName = resolved?.BrandName ?? entity.Brand?.BrandName,
         FuelTypeId = entity.FuelTypeId,
-        FuelName = entity.FuelType?.FuelName,
+        FuelName = resolved?.FuelName ?? entity.FuelType?.FuelName,
         VehicleNumber = entity.VehicleNumber,
         ModelName = entity.ModelName,
         ManufacturingYear = entity.ManufacturingYear,

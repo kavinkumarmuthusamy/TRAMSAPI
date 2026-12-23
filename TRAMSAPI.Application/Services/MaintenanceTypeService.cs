@@ -116,7 +116,7 @@ public class MaintenanceTypeService : BaseService, IMaintenanceTypeService
             };
 
             var created = await _repository.AddAsync(entity, cancellationToken);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, targetTenantId, CacheScope);
+            TramsCacheInvalidator.OnMaintenanceTypeChanged(_memoryCache, targetTenantId);
             return ServiceResult<MaintenanceTypeDto>.Created(MapToDto(created), "Maintenance type created successfully.");
         }
         catch (Exception ex)
@@ -155,7 +155,7 @@ public class MaintenanceTypeService : BaseService, IMaintenanceTypeService
             entity.IsActive = request.IsActive;
 
             await _repository.UpdateAsync(entity, cancellationToken);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, CacheScope);
+            TramsCacheInvalidator.OnMaintenanceTypeChanged(_memoryCache, entity.TenantId);
             return ServiceResult<MaintenanceTypeDto>.Ok(MapToDto(entity), "Maintenance type updated successfully.");
         }
         catch (Exception ex)
@@ -181,7 +181,7 @@ public class MaintenanceTypeService : BaseService, IMaintenanceTypeService
             }
 
             await _repository.DeleteAsync(entity, cancellationToken);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, CacheScope);
+            TramsCacheInvalidator.OnMaintenanceTypeChanged(_memoryCache, entity.TenantId);
             return ServiceResult<object?>.Ok(null, "Maintenance type deleted successfully.");
         }
         catch (Exception ex)

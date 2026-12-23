@@ -582,6 +582,25 @@ public class IdentityRepository : IIdentityRepository
             .Include(d => d.User)
             .FirstOrDefaultAsync(d => d.TenantId == tenantId && d.DriverOperatorId == driverOperatorId, ct);
 
+    public async Task<DriverCreationCheckResult> GetDriverCreationCheckAsync(long tenantId, long userId, CancellationToken ct = default)
+    {
+        var check = await _context.Users
+            .AsNoTracking()
+            .Where(u => u.TenantId == tenantId && u.UserId == userId)
+            .Select(u => new
+            {
+                u.Name,
+                u.Email,
+                u.PhoneNo,
+                DriverExists = _context.DriverOperatorDetails.Any(d => d.TenantId == tenantId && d.UserId == userId)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        return check == null
+            ? new DriverCreationCheckResult(false, null, null, null, false)
+            : new DriverCreationCheckResult(true, check.Name, check.Email, check.PhoneNo, check.DriverExists);
+    }
+
     public Task<bool> DriverExistsForUserAsync(long tenantId, long userId, long? excludeDriverId = null, CancellationToken ct = default) =>
         _context.DriverOperatorDetails.AnyAsync(d =>
             d.TenantId == tenantId &&
@@ -593,6 +612,13 @@ public class IdentityRepository : IIdentityRepository
         await _context.DriverOperatorDetails.AddAsync(driver, ct);
         await _context.SaveChangesAsync(ct);
         return (await GetDriverByIdAsync(driver.TenantId, driver.DriverOperatorId, ct))!;
+    }
+
+    public async Task<DriverOperatorDetail> AddDriverWithoutReloadAsync(DriverOperatorDetail driver, CancellationToken ct = default)
+    {
+        await _context.DriverOperatorDetails.AddAsync(driver, ct);
+        await _context.SaveChangesAsync(ct);
+        return driver;
     }
 
     public async Task UpdateDriverAsync(DriverOperatorDetail driver, CancellationToken ct = default)

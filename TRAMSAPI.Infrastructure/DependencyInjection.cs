@@ -20,10 +20,10 @@ public static class DependencyInjection
         var csBuilder = new NpgsqlConnectionStringBuilder(rawConnectionString)
         {
             Pooling = true,
-            MinPoolSize = 3,
-            MaxPoolSize = 50,
+            MinPoolSize = 5,
+            MaxPoolSize = 60,
             ConnectionIdleLifetime = 300,
-            ConnectionPruningInterval = 15,
+            ConnectionPruningInterval = 30,
             KeepAlive = 30,
             NoResetOnClose = true,
             Timeout = 30,

@@ -50,7 +50,7 @@ public class VehicleTypeService : BaseService, IVehicleTypeService
             };
 
             var created = await _repository.CreateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, targetTenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, targetTenantId, CacheScope);
             var loaded = await _repository.GetByIdAsync(created.VehicleTypeId, targetTenantId) ?? created;
             return ServiceResult<VehicleTypeResponseDto>.Created(MapToResponse(loaded), "Vehicle type created successfully.");
         }, "creating vehicle type");
@@ -117,7 +117,7 @@ public class VehicleTypeService : BaseService, IVehicleTypeService
                 entity.IsDelete = true;
 
             await _repository.UpdateAsync(entity);
-            VersionedCacheHelper.InvalidateLookup(_memoryCache, entity.TenantId, CacheScope);
+            TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, entity.TenantId, CacheScope);
             var loaded = await _repository.GetByIdAsync(id, tenantId) ?? entity;
             return ServiceResult<VehicleTypeResponseDto>.Ok(MapToResponse(loaded), "Vehicle type updated successfully.");
         }, $"updating vehicle type {id}");
@@ -134,7 +134,7 @@ public class VehicleTypeService : BaseService, IVehicleTypeService
 
             var deleted = await _repository.DeleteAsync(id, existing.TenantId);
             if (deleted)
-                VersionedCacheHelper.InvalidateLookup(_memoryCache, existing.TenantId, CacheScope);
+                TramsCacheInvalidator.OnVehicleMasterChanged(_memoryCache, existing.TenantId, CacheScope);
             return deleted
                 ? ServiceResult<bool>.Ok(true, "Vehicle type deleted successfully.")
                 : ServiceResult<bool>.NotFound($"Vehicle type with ID {id} not found.");

@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.DTOs.VehicleMaintenanceRecords;
@@ -14,14 +16,17 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
 {
     private readonly IVehicleMaintenanceRecordRepository _repository;
     private readonly ICloudinaryService _cloudinary;
+    private readonly IMemoryCache _memoryCache;
 
     public VehicleMaintenanceRecordService(
         IVehicleMaintenanceRecordRepository repository,
         ICloudinaryService cloudinary,
+        IMemoryCache memoryCache,
         ILogger<VehicleMaintenanceRecordService> logger) : base(logger)
     {
         _repository = repository;
         _cloudinary = cloudinary;
+        _memoryCache = memoryCache;
     }
 
     public async Task<ServiceResult<PagedResultDto<VehicleMaintenanceRecordDto>>> GetAllAsync(
@@ -43,29 +48,34 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             }
 
             var effectiveFilter = filter ?? new PaginationFilterDto();
-            var items = await _repository.GetAllAsync(
+            var suffix = $"v{vehicleId}:i{implementAssetId}:m{maintenanceTypeId}:f{fromDate}:t{toDate}:p{effectiveFilter.NormalizedPageNumber}:s{effectiveFilter.NormalizedPageSize}:q{effectiveFilter.NormalizedSearch}";
+
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.MaintenanceRecords,
                 tenantId,
-                vehicleId,
-                implementAssetId,
-                maintenanceTypeId,
-                fromDate,
-                toDate,
-                cancellationToken);
+                async () =>
+                {
+                    var (items, totalCount) = await _repository.GetPagedAsync(
+                        tenantId,
+                        vehicleId,
+                        implementAssetId,
+                        maintenanceTypeId,
+                        fromDate,
+                        toDate,
+                        effectiveFilter,
+                        cancellationToken);
 
-            if (effectiveFilter.NormalizedSearch is { } search)
-            {
-                items = items.Where(x =>
-                    (x.Vehicle?.VehicleNumber != null && x.Vehicle.VehicleNumber.ToLowerInvariant().Contains(search)) ||
-                    (x.ImplementAsset?.ImplementCode != null && x.ImplementAsset.ImplementCode.ToLowerInvariant().Contains(search)) ||
-                    (x.ImplementAsset?.Name != null && x.ImplementAsset.Name.ToLowerInvariant().Contains(search)) ||
-                    (x.MaintenanceType?.MaintenanceName != null && x.MaintenanceType.MaintenanceName.ToLowerInvariant().Contains(search)) ||
-                    (x.ServiceProviderName != null && x.ServiceProviderName.ToLowerInvariant().Contains(search)) ||
-                    (x.ServicePerformedBy != null && x.ServicePerformedBy.ToLowerInvariant().Contains(search)) ||
-                    (x.Description != null && x.Description.ToLowerInvariant().Contains(search))).ToList();
-            }
+                    return PagedResultDto<VehicleMaintenanceRecordDto>.Create(
+                        items.Select(x => MapToDto(x)).ToList(),
+                        totalCount,
+                        effectiveFilter.NormalizedPageNumber,
+                        effectiveFilter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.ResolveQueryTtl(effectiveFilter.NormalizedSearch, VersionedCacheHelper.SignedReadTtl),
+                suffix);
 
-            return ServiceResult<PagedResultDto<VehicleMaintenanceRecordDto>>.Ok(
-                ToPagedResult(items, effectiveFilter, MapToDto));
+            return ServiceResult<PagedResultDto<VehicleMaintenanceRecordDto>>.Ok(paged);
         }
         catch (Exception ex)
         {
@@ -80,14 +90,25 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
     {
         try
         {
-            var entity = await _repository.GetByIdAsync(id, trackChanges: false, cancellationToken);
-            if (entity is null)
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.MaintenanceRecords,
+                0,
+                async () =>
+                {
+                    var entity = await _repository.GetByIdAsync(id, trackChanges: false, cancellationToken);
+                    return entity is null ? null : MapToDto(entity);
+                },
+                VersionedCacheHelper.SignedReadTtl,
+                $"id:{id}");
+
+            if (dto is null)
             {
                 return ServiceResult<VehicleMaintenanceRecordDto>.NotFound(
                     $"Vehicle maintenance record with ID {id} was not found.");
             }
 
-            return ServiceResult<VehicleMaintenanceRecordDto>.Ok(MapToDto(entity));
+            return ServiceResult<VehicleMaintenanceRecordDto>.Ok(dto);
         }
         catch (Exception ex)
         {
@@ -106,7 +127,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         var uploadedUrls = new List<string>();
         try
         {
-            var validationError = await ValidateRecordAsync(
+            var (validationError, resolved) = await ValidateRecordAsync(
                 request.TenantId,
                 request.VehicleId,
                 request.ImplementAssetId,
@@ -141,9 +162,9 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             };
 
             var created = await _repository.AddAsync(entity, cancellationToken);
-            var loaded = await _repository.GetByIdAsync(created.VehicleMaintenanceRecordId, trackChanges: false, cancellationToken) ?? created;
+            InvalidateMaintenanceCaches(created.TenantId);
             return ServiceResult<VehicleMaintenanceRecordDto>.Created(
-                MapToDto(loaded),
+                MapToDto(created, resolved),
                 "Vehicle maintenance record created successfully.");
         }
         catch (Exception ex)
@@ -160,7 +181,8 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         long id,
         UpdateVehicleMaintenanceRecordRequest request,
         FileUploadInput? invoiceFile = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long? expectedTenantId = null)
     {
         var uploadedUrls = new List<string>();
         var urlsToDeleteOnSuccess = new List<string>();
@@ -173,7 +195,13 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
                     $"Vehicle maintenance record with ID {id} was not found.");
             }
 
-            var validationError = await ValidateRecordAsync(
+            if (expectedTenantId.HasValue && entity.TenantId != expectedTenantId.Value)
+            {
+                return ServiceResult<VehicleMaintenanceRecordDto>.Forbidden(
+                    "You are not authorized to access records for this tenant.");
+            }
+
+            var (validationError, resolved) = await ValidateRecordAsync(
                 entity.TenantId,
                 request.VehicleId,
                 request.ImplementAssetId,
@@ -200,11 +228,11 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             entity.NextServiceReading = request.NextServiceReading;
 
             await _repository.UpdateAsync(entity, cancellationToken);
+            InvalidateMaintenanceCaches(entity.TenantId);
             await MediaUploadHelper.CleanupUrlsAsync(_cloudinary, urlsToDeleteOnSuccess, cancellationToken);
 
-            var updated = await _repository.GetByIdAsync(id, trackChanges: false, cancellationToken) ?? entity;
             return ServiceResult<VehicleMaintenanceRecordDto>.Ok(
-                MapToDto(updated),
+                MapToDto(entity, resolved),
                 "Vehicle maintenance record updated successfully.");
         }
         catch (Exception ex)
@@ -217,7 +245,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         }
     }
 
-    public async Task<ServiceResult<object?>> DeleteAsync(long id, CancellationToken cancellationToken = default)
+    public async Task<ServiceResult<object?>> DeleteAsync(long id, CancellationToken cancellationToken = default, long? expectedTenantId = null)
     {
         try
         {
@@ -228,6 +256,12 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
                     $"Vehicle maintenance record with ID {id} was not found.");
             }
 
+            if (expectedTenantId.HasValue && entity.TenantId != expectedTenantId.Value)
+            {
+                return ServiceResult<object?>.Forbidden(
+                    "You are not authorized to access records for this tenant.");
+            }
+
             if (await _repository.HasExpensesAsync(id, cancellationToken))
             {
                 return ServiceResult<object?>.Conflict(
@@ -235,6 +269,7 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
             }
 
             await _repository.DeleteAsync(entity, cancellationToken);
+            InvalidateMaintenanceCaches(entity.TenantId);
             return ServiceResult<object?>.Ok(null, "Vehicle maintenance record deleted successfully.");
         }
         catch (Exception ex)
@@ -246,7 +281,13 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
         }
     }
 
-    private async Task<string?> ValidateRecordAsync(
+    private void InvalidateMaintenanceCaches(long tenantId)
+    {
+        VersionedCacheHelper.InvalidateLookup(_memoryCache, 0, CacheScopes.MaintenanceRecords);
+        TramsCacheInvalidator.OnMaintenanceRecordChanged(_memoryCache, tenantId);
+    }
+
+    private async Task<(string? Error, MaintenanceReferenceValidationResult? Resolved)> ValidateRecordAsync(
         long tenantId,
         long? vehicleId,
         long? implementAssetId,
@@ -257,58 +298,67 @@ public class VehicleMaintenanceRecordService : BaseService, IVehicleMaintenanceR
     {
         if (vehicleId.HasValue && vehicleId.Value <= 0)
         {
-            return "VehicleId must be a positive number.";
+            return ("VehicleId must be a positive number.", null);
         }
 
         if (implementAssetId.HasValue && implementAssetId.Value <= 0)
         {
-            return "ImplementAssetId must be a positive number.";
+            return ("ImplementAssetId must be a positive number.", null);
         }
 
         if (vehicleId.HasValue && implementAssetId.HasValue)
         {
-            return "A maintenance record cannot be linked to both a Vehicle and an Implement Asset simultaneously.";
+            return ("A maintenance record cannot be linked to both a Vehicle and an Implement Asset simultaneously.", null);
         }
 
         if (!vehicleId.HasValue && !implementAssetId.HasValue)
         {
-            return "Select either a Vehicle or an Implement Asset.";
+            return ("Select either a Vehicle or an Implement Asset.", null);
         }
 
         if (serviceReading.HasValue && nextServiceReading.HasValue && nextServiceReading.Value < serviceReading.Value)
         {
-            return "NextServiceReading cannot be less than ServiceReading.";
+            return ("NextServiceReading cannot be less than ServiceReading.", null);
         }
 
-        if (vehicleId.HasValue && !await _repository.VehicleExistsAsync(vehicleId.Value, tenantId, cancellationToken))
+        var refs = await _repository.ValidateReferencesAsync(
+            tenantId,
+            vehicleId,
+            implementAssetId,
+            maintenanceTypeId,
+            cancellationToken);
+
+        if (vehicleId.HasValue && !refs.VehicleExists)
         {
-            return $"Vehicle {vehicleId.Value} was not found for tenant {tenantId}.";
+            return ($"Vehicle {vehicleId.Value} was not found for tenant {tenantId}.", null);
         }
 
-        if (implementAssetId.HasValue && !await _repository.ImplementAssetExistsAsync(implementAssetId.Value, tenantId, cancellationToken))
+        if (implementAssetId.HasValue && !refs.ImplementExists)
         {
-            return $"Implement asset {implementAssetId.Value} was not found for tenant {tenantId}.";
+            return ($"Implement asset {implementAssetId.Value} was not found for tenant {tenantId}.", null);
         }
 
-        if (!await _repository.MaintenanceTypeExistsAsync(maintenanceTypeId, tenantId, cancellationToken))
+        if (!refs.MaintenanceTypeExists)
         {
-            return $"MaintenanceType {maintenanceTypeId} was not found for tenant {tenantId}.";
+            return ($"MaintenanceType {maintenanceTypeId} was not found for tenant {tenantId}.", null);
         }
 
-        return null;
+        return (null, refs);
     }
 
-    private VehicleMaintenanceRecordDto MapToDto(VehicleMaintenanceRecord entity) => new()
+    private VehicleMaintenanceRecordDto MapToDto(
+        VehicleMaintenanceRecord entity,
+        MaintenanceReferenceValidationResult? resolved = null) => new()
     {
         VehicleMaintenanceRecordId = entity.VehicleMaintenanceRecordId,
         TenantId = entity.TenantId,
         VehicleId = entity.VehicleId,
-        VehicleNumber = entity.Vehicle?.VehicleNumber,
+        VehicleNumber = resolved?.VehicleNumber ?? entity.Vehicle?.VehicleNumber,
         ImplementAssetId = entity.ImplementAssetId,
-        ImplementCode = entity.ImplementAsset?.ImplementCode,
-        ImplementName = entity.ImplementAsset?.Name,
+        ImplementCode = resolved?.ImplementCode ?? entity.ImplementAsset?.ImplementCode,
+        ImplementName = resolved?.ImplementName ?? entity.ImplementAsset?.Name,
         MaintenanceTypeId = entity.MaintenanceTypeId,
-        MaintenanceName = entity.MaintenanceType?.MaintenanceName,
+        MaintenanceName = resolved?.MaintenanceName ?? entity.MaintenanceType?.MaintenanceName,
         ServiceDate = entity.ServiceDate,
         ServiceReading = entity.ServiceReading,
         ServicePerformedBy = entity.ServicePerformedBy,

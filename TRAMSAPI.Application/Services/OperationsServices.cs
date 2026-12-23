@@ -1,4 +1,6 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using TRAMSAPI.Application.Common.Caching;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Operations;
 using TRAMSAPI.Application.Interfaces;
@@ -10,42 +12,72 @@ namespace TRAMSAPI.Application.Services;
 public class RateCardService : BaseService, IRateCardService
 {
     private readonly IOperationsRepository _repo;
+    private readonly IMemoryCache _memoryCache;
 
-    public RateCardService(IOperationsRepository repo, ILogger<RateCardService> logger) : base(logger)
+    public RateCardService(
+        IOperationsRepository repo,
+        IMemoryCache memoryCache,
+        ILogger<RateCardService> logger) : base(logger)
     {
         _repo = repo;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<RateCardDto>>> GetAllAsync(long tenantId, RateCardFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedRateCardsAsync(tenantId, filter, ct);
-            var customerIds = items.Where(r => r.CustomerId.HasValue).Select(r => r.CustomerId!.Value).Distinct().ToList();
-            var customerNames = await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct);
+            var ttl = VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch);
+            var suffix = $"p:{filter.NormalizedPageNumber}:s:{filter.NormalizedPageSize}:vt:{filter.VehicleTypeId?.ToString() ?? "all"}:v:{filter.VehicleId?.ToString() ?? "all"}:im:{filter.ImplementMasterId?.ToString() ?? "all"}:ia:{filter.ImplementAssetId?.ToString() ?? "all"}:c:{filter.CustomerId?.ToString() ?? "all"}:act:{filter.IsActive?.ToString() ?? "all"}:q:{filter.NormalizedSearch ?? string.Empty}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.RateCards,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedRateCardsAsync(tenantId, filter, ct);
+                    var customerIds = items.Where(r => r.CustomerId.HasValue).Select(r => r.CustomerId!.Value).Distinct().ToList();
+                    var customerNames = await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct);
 
-            return ServiceResult<PagedResultDto<RateCardDto>>.Ok(
-                PagedResultDto<RateCardDto>.Create(
-                    items.Select(r => MapRateCard(r, r.CustomerId.HasValue ? customerNames.GetValueOrDefault(r.CustomerId.Value) : null)).ToList(),
-                    total,
-                    filter.NormalizedPageNumber,
-                    filter.NormalizedPageSize));
+                    return PagedResultDto<RateCardDto>.Create(
+                        items.Select(r => MapRateCard(r, r.CustomerId.HasValue ? customerNames.GetValueOrDefault(r.CustomerId.Value) : null)).ToList(),
+                        total,
+                        filter.NormalizedPageNumber,
+                        filter.NormalizedPageSize);
+                },
+                ttl,
+                suffix);
+
+            return ServiceResult<PagedResultDto<RateCardDto>>.Ok(paged);
         }, "retrieving rate cards", ct);
 
     public Task<ServiceResult<RateCardDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var entity = await _repo.GetRateCardByIdAsync(tenantId, id, asNoTracking: true, ct);
-            if (entity == null)
-                return ServiceResult<RateCardDto>.NotFound($"Rate card {id} not found.");
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.RateCards,
+                tenantId,
+                async () =>
+                {
+                    var entity = await _repo.GetRateCardByIdAsync(tenantId, id, asNoTracking: true, ct);
+                    if (entity == null)
+                        return null;
 
-            string? customerName = null;
-            if (entity.CustomerId.HasValue)
-            {
-                var names = await _repo.GetCustomerNamesAsync(tenantId, [entity.CustomerId.Value], ct);
-                customerName = names.GetValueOrDefault(entity.CustomerId.Value);
-            }
+                    string? customerName = null;
+                    if (entity.CustomerId.HasValue)
+                    {
+                        var names = await _repo.GetCustomerNamesAsync(tenantId, [entity.CustomerId.Value], ct);
+                        customerName = names.GetValueOrDefault(entity.CustomerId.Value);
+                    }
 
-            return ServiceResult<RateCardDto>.Ok(MapRateCard(entity, customerName));
+                    return MapRateCard(entity, customerName);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
+            return dto == null
+                ? ServiceResult<RateCardDto>.NotFound($"Rate card {id} not found.")
+                : ServiceResult<RateCardDto>.Ok(dto);
         }, $"retrieving rate card {id}", ct);
 
     public Task<ServiceResult<RateCardDto>> CreateAsync(long tenantId, long actorUserId, CreateRateCardRequest request, CancellationToken ct = default) =>
@@ -80,6 +112,7 @@ public class RateCardService : BaseService, IRateCardService
             };
 
             var created = await _repo.AddRateCardAsync(entity, ct);
+            TramsCacheInvalidator.OnRateCardChanged(_memoryCache, tenantId);
             string? customerName = created.CustomerId.HasValue
                 ? (await _repo.GetCustomerNamesAsync(tenantId, [created.CustomerId.Value], ct)).GetValueOrDefault(created.CustomerId.Value)
                 : null;
@@ -121,6 +154,7 @@ public class RateCardService : BaseService, IRateCardService
             }).ToList();
 
             await _repo.UpdateRateCardAsync(entity, newItems, ct);
+            TramsCacheInvalidator.OnRateCardChanged(_memoryCache, tenantId);
             var reloaded = await _repo.GetRateCardByIdAsync(tenantId, id, asNoTracking: true, ct) ?? entity;
             string? customerName = reloaded.CustomerId.HasValue
                 ? (await _repo.GetCustomerNamesAsync(tenantId, [reloaded.CustomerId.Value], ct)).GetValueOrDefault(reloaded.CustomerId.Value)
@@ -143,6 +177,7 @@ public class RateCardService : BaseService, IRateCardService
             }
 
             await _repo.UpdateRateCardAsync(entity, null, ct);
+            TramsCacheInvalidator.OnRateCardChanged(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Rate card deleted successfully.");
         }, $"deleting rate card {id}", ct);
 
@@ -168,19 +203,22 @@ public class RateCardService : BaseService, IRateCardService
         if (items == null || items.Count == 0)
             return ServiceResult<RateCardDto>.BadRequest("Add at least one unit rate line item.");
 
-        if (vehicleTypeId.HasValue && !await _repo.VehicleTypeExistsAsync(tenantId, vehicleTypeId.Value, ct))
+        var refs = await _repo.ValidateRateCardReferencesAsync(
+            tenantId, vehicleTypeId, vehicleId, implementMasterId, implementAssetId, customerId, ct);
+
+        if (vehicleTypeId.HasValue && !refs.VehicleTypeExists)
             return ServiceResult<RateCardDto>.NotFound($"Vehicle type {vehicleTypeId.Value} not found.");
 
-        if (vehicleId.HasValue && !await _repo.VehicleExistsAsync(tenantId, vehicleId.Value, ct))
+        if (vehicleId.HasValue && !refs.VehicleExists)
             return ServiceResult<RateCardDto>.NotFound($"Vehicle {vehicleId.Value} not found.");
 
-        if (implementMasterId.HasValue && !await _repo.ImplementMasterExistsAsync(tenantId, implementMasterId.Value, ct))
+        if (implementMasterId.HasValue && !refs.ImplementMasterExists)
             return ServiceResult<RateCardDto>.NotFound($"Implement master {implementMasterId.Value} not found.");
 
-        if (implementAssetId.HasValue && !await _repo.ImplementAssetExistsAsync(tenantId, implementAssetId.Value, ct))
+        if (implementAssetId.HasValue && !refs.ImplementAssetExists)
             return ServiceResult<RateCardDto>.NotFound($"Implement asset {implementAssetId.Value} not found.");
 
-        if (customerId.HasValue && !await _repo.CustomerExistsAsync(tenantId, customerId.Value, ct))
+        if (customerId.HasValue && !refs.CustomerExists)
             return ServiceResult<RateCardDto>.NotFound($"Customer user {customerId.Value} not found.");
 
         return null;
@@ -224,10 +262,15 @@ public class RateCardService : BaseService, IRateCardService
 public class JobService : BaseService, IJobService
 {
     private readonly IOperationsRepository _repo;
+    private readonly IMemoryCache _memoryCache;
 
-    public JobService(IOperationsRepository repo, ILogger<JobService> logger) : base(logger)
+    public JobService(
+        IOperationsRepository repo,
+        IMemoryCache memoryCache,
+        ILogger<JobService> logger) : base(logger)
     {
         _repo = repo;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<JobDto>>> GetAllAsync(long tenantId, JobFilterDto filter, CancellationToken ct = default) =>
@@ -236,15 +279,34 @@ public class JobService : BaseService, IJobService
             if (filter.FromDate.HasValue && filter.ToDate.HasValue && filter.FromDate > filter.ToDate)
                 return ServiceResult<PagedResultDto<JobDto>>.BadRequest("FromDate cannot be later than ToDate.");
 
-            var (dtos, total) = await _repo.GetPagedJobDtosAsync(tenantId, filter, ct);
-            return ServiceResult<PagedResultDto<JobDto>>.Ok(
-                PagedResultDto<JobDto>.Create(dtos, total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var ttl = VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch);
+            var suffix = $"v:{filter.VehicleId?.ToString() ?? "all"}:ia:{filter.ImplementAssetId?.ToString() ?? "all"}:d:{filter.DriverId?.ToString() ?? "all"}:c:{filter.CustomerId?.ToString() ?? "all"}:st:{filter.JobStatus?.ToString() ?? "all"}:f:{filter.FromDate?.ToString("yyyy-MM-dd") ?? "none"}:t:{filter.ToDate?.ToString("yyyy-MM-dd") ?? "none"}:p:{filter.NormalizedPageNumber}:s:{filter.NormalizedPageSize}:q:{filter.NormalizedSearch ?? string.Empty}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Jobs,
+                tenantId,
+                async () =>
+                {
+                    var (dtos, total) = await _repo.GetPagedJobDtosAsync(tenantId, filter, ct);
+                    return PagedResultDto<JobDto>.Create(dtos, total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                ttl,
+                suffix);
+
+            return ServiceResult<PagedResultDto<JobDto>>.Ok(paged);
         }, "retrieving jobs", ct);
 
     public Task<ServiceResult<JobDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var dto = await _repo.GetJobDtoByIdAsync(tenantId, id, ct);
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.Jobs,
+                tenantId,
+                () => _repo.GetJobDtoByIdAsync(tenantId, id, ct),
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
             return dto == null
                 ? ServiceResult<JobDto>.NotFound($"Job {id} not found.")
                 : ServiceResult<JobDto>.Ok(dto);
@@ -258,57 +320,81 @@ public class JobService : BaseService, IJobService
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var vehicle = await _repo.GetVehicleByIdAsync(tenantId, vehicleId, ct);
-            if (vehicle == null)
-                return ServiceResult<JobVehicleSetupDto>.NotFound($"Vehicle {vehicleId} not found.");
-
-            IReadOnlyList<JobImplementOptionDto> implements = Array.Empty<JobImplementOptionDto>();
-            long? implementMasterId = null;
-
-            if (vehicle.IsImplement)
-            {
-                implements = await _repo.GetCompatibleImplementsAsync(tenantId, vehicle.VehicleTypeId, ct);
-
-                if (implementAssetId.HasValue)
+            ServiceResult<JobVehicleSetupDto>? validationError = null;
+            var suffix = $"setup:v:{vehicleId}:i:{implementAssetId?.ToString() ?? "none"}:c:{customerId?.ToString() ?? "none"}";
+            var setupDto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.JobSetup,
+                tenantId,
+                async () =>
                 {
-                    var compatibleAsset = implements.FirstOrDefault(i => i.ImplementAssetId == implementAssetId.Value);
-                    if (compatibleAsset == null)
+                    var vehicle = await _repo.GetVehicleByIdAsync(tenantId, vehicleId, ct);
+                    if (vehicle == null)
                     {
-                        var asset = await _repo.GetImplementAssetByIdAsync(tenantId, implementAssetId.Value, ct);
-                        return asset == null
-                            ? ServiceResult<JobVehicleSetupDto>.NotFound($"Implement asset {implementAssetId.Value} not found.")
-                            : ServiceResult<JobVehicleSetupDto>.BadRequest("Selected implement is not compatible with the chosen vehicle type.");
+                        validationError = ServiceResult<JobVehicleSetupDto>.NotFound($"Vehicle {vehicleId} not found.");
+                        return null;
                     }
 
-                    implementMasterId = compatibleAsset.ImplementMasterId;
-                }
-            }
-            else if (implementAssetId.HasValue)
-            {
-                return ServiceResult<JobVehicleSetupDto>.BadRequest("Selected vehicle does not use implements.");
-            }
+                    IReadOnlyList<JobImplementOptionDto> implements = Array.Empty<JobImplementOptionDto>();
+                    long? implementMasterId = null;
 
-            var rateCards = await _repo.GetRateCardsForVehicleSetupAsync(tenantId, vehicleId, vehicle.VehicleTypeId, implementAssetId, implementMasterId, customerId, ct);
-            var customerIds = rateCards.Where(r => r.CustomerId.HasValue).Select(r => r.CustomerId!.Value).Distinct().ToList();
-            var customerNames = customerIds.Count > 0
-                ? await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct)
-                : new Dictionary<long, string>();
-            var lastEndReading = await _repo.GetLastJobEndReadingAsync(tenantId, vehicleId, implementAssetId, ct);
+                    if (vehicle.IsImplement)
+                    {
+                        implements = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                            _memoryCache,
+                            CacheScopes.JobSetup,
+                            tenantId,
+                            () => _repo.GetCompatibleImplementsAsync(tenantId, vehicle.VehicleTypeId, ct),
+                            VersionedCacheHelper.DefaultReadTtl,
+                            $"compat-vt:{vehicle.VehicleTypeId}");
 
-            return ServiceResult<JobVehicleSetupDto>.Ok(new JobVehicleSetupDto
-            {
-                VehicleId = vehicle.VehicleId,
-                VehicleNumber = vehicle.VehicleNumber,
-                VehicleTypeId = vehicle.VehicleTypeId,
-                IsImplement = vehicle.IsImplement,
-                CurrentKilometers = vehicle.CurrentKilometers,
-                LastEndReading = lastEndReading,
-                SelectedImplementAssetId = implementAssetId,
-                Implements = implements,
-                RateCards = rateCards.Select(r => RateCardService.MapRateCard(
-                    r,
-                    r.CustomerId.HasValue ? customerNames.GetValueOrDefault(r.CustomerId.Value) : null)).ToList()
-            });
+                        if (implementAssetId.HasValue)
+                        {
+                            var compatibleAsset = implements.FirstOrDefault(i => i.ImplementAssetId == implementAssetId.Value);
+                            if (compatibleAsset == null)
+                            {
+                                var asset = await _repo.GetImplementAssetByIdAsync(tenantId, implementAssetId.Value, ct);
+                                validationError = asset == null
+                                    ? ServiceResult<JobVehicleSetupDto>.NotFound($"Implement asset {implementAssetId.Value} not found.")
+                                    : ServiceResult<JobVehicleSetupDto>.BadRequest("Selected implement is not compatible with the chosen vehicle type.");
+                                return null;
+                            }
+
+                            implementMasterId = compatibleAsset.ImplementMasterId;
+                        }
+                    }
+                    else if (implementAssetId.HasValue)
+                    {
+                        validationError = ServiceResult<JobVehicleSetupDto>.BadRequest("Selected vehicle does not use implements.");
+                        return null;
+                    }
+
+                    var rateCards = await _repo.GetRateCardsForVehicleSetupAsync(tenantId, vehicleId, vehicle.VehicleTypeId, implementAssetId, implementMasterId, customerId, ct);
+                    var customerIds = rateCards.Where(r => r.CustomerId.HasValue).Select(r => r.CustomerId!.Value).Distinct().ToList();
+                    var customerNames = customerIds.Count > 0
+                        ? await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct)
+                        : new Dictionary<long, string>();
+                    var lastEndReading = await _repo.GetLastJobEndReadingAsync(tenantId, vehicleId, implementAssetId, ct);
+
+                    return new JobVehicleSetupDto
+                    {
+                        VehicleId = vehicle.VehicleId,
+                        VehicleNumber = vehicle.VehicleNumber,
+                        VehicleTypeId = vehicle.VehicleTypeId,
+                        IsImplement = vehicle.IsImplement,
+                        CurrentKilometers = vehicle.CurrentKilometers,
+                        LastEndReading = lastEndReading,
+                        SelectedImplementAssetId = implementAssetId,
+                        Implements = implements,
+                        RateCards = rateCards.Select(r => RateCardService.MapRateCard(
+                            r,
+                            r.CustomerId.HasValue ? customerNames.GetValueOrDefault(r.CustomerId.Value) : null)).ToList()
+                    };
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                suffix);
+
+            return validationError ?? ServiceResult<JobVehicleSetupDto>.Ok(setupDto!);
         }, "retrieving vehicle job setup", ct);
 
     public Task<ServiceResult<PagedResultDto<CustomerDropdownDto>>> GetCustomersAsync(
@@ -317,17 +403,29 @@ public class JobService : BaseService, IJobService
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedCustomersAsync(tenantId, filter, ct);
-            var dtos = items.Select(u => new CustomerDropdownDto
-            {
-                UserId = u.UserId,
-                Name = u.Name,
-                Email = u.Email,
-                PhoneNo = u.PhoneNo
-            }).ToList();
+            var ttl = VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch);
+            var suffix = $"p:{filter.NormalizedPageNumber}:s:{filter.NormalizedPageSize}:q:{filter.NormalizedSearch ?? string.Empty}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Customers,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedCustomersAsync(tenantId, filter, ct);
+                    var dtos = items.Select(u => new CustomerDropdownDto
+                    {
+                        UserId = u.UserId,
+                        Name = u.Name,
+                        Email = u.Email,
+                        PhoneNo = u.PhoneNo
+                    }).ToList();
 
-            return ServiceResult<PagedResultDto<CustomerDropdownDto>>.Ok(
-                PagedResultDto<CustomerDropdownDto>.Create(dtos, total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+                    return PagedResultDto<CustomerDropdownDto>.Create(dtos, total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                ttl,
+                suffix);
+
+            return ServiceResult<PagedResultDto<CustomerDropdownDto>>.Ok(paged);
         }, "retrieving customer users", ct);
 
     public Task<ServiceResult<IReadOnlyList<CrewCandidateDropdownDto>>> GetCrewCandidatesAsync(
@@ -336,7 +434,16 @@ public class JobService : BaseService, IJobService
         CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var candidates = await _repo.GetCrewCandidatesAsync(tenantId, search, ct);
+            var normalizedSearch = string.IsNullOrWhiteSpace(search) ? null : search.Trim().ToLowerInvariant();
+            var ttl = VersionedCacheHelper.ResolveQueryTtl(normalizedSearch);
+            var candidates = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.CrewCandidates,
+                tenantId,
+                () => _repo.GetCrewCandidatesAsync(tenantId, search, ct),
+                ttl,
+                $"q:{normalizedSearch ?? string.Empty}");
+
             return ServiceResult<IReadOnlyList<CrewCandidateDropdownDto>>.Ok(candidates);
         }, "retrieving crew candidates", ct);
 
@@ -389,7 +496,10 @@ public class JobService : BaseService, IJobService
             if (buildResult.MaxKilometersByVehicle.Count > 0)
                 await _repo.UpdateVehicleKilometersBatchAsync(tenantId, buildResult.MaxKilometersByVehicle, ct);
 
-            await _repo.SyncAssetAssignedStatusesAsync(tenantId, buildResult.TouchedVehicleIds, buildResult.TouchedImplementIds, ct);
+            if (entity.JobStatus == JobStatusType.In_Progress)
+                await _repo.SyncAssetAssignedStatusesAsync(tenantId, buildResult.TouchedVehicleIds, buildResult.TouchedImplementIds, ct);
+
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
 
             var dto = await _repo.GetJobDtoByIdAsync(tenantId, created.JobId, ct);
             var label = dto?.VehicleSummary ?? $"{logs.Count} vehicle log(s)";
@@ -448,6 +558,7 @@ public class JobService : BaseService, IJobService
                     $"Cannot reduce job total ({newTotal:0.00}) below already recorded payments and discounts ({collected + discount:0.00}).");
             }
 
+            var previousStatus = entity.JobStatus;
             entity.CustomerId = request.CustomerId;
             entity.JobStartDate = request.JobStartDate;
             entity.JobEndDate = request.JobEndDate;
@@ -465,7 +576,10 @@ public class JobService : BaseService, IJobService
             if (buildResult.MaxKilometersByVehicle.Count > 0)
                 await _repo.UpdateVehicleKilometersBatchAsync(tenantId, buildResult.MaxKilometersByVehicle, ct);
 
-            await _repo.SyncAssetAssignedStatusesAsync(tenantId, buildResult.TouchedVehicleIds, buildResult.TouchedImplementIds, ct);
+            if (previousStatus == JobStatusType.In_Progress || request.JobStatus == JobStatusType.In_Progress)
+                await _repo.SyncAssetAssignedStatusesAsync(tenantId, buildResult.TouchedVehicleIds, buildResult.TouchedImplementIds, ct);
+
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
 
             var reloaded = await _repo.GetJobDtoByIdAsync(tenantId, id, ct);
             return ServiceResult<JobDto>.Ok(reloaded!, "Job updated successfully.");
@@ -485,11 +599,15 @@ public class JobService : BaseService, IJobService
             if (await _repo.HasActiveAmountTallyForJobAsync(tenantId, id, ct))
                 return ServiceResult<bool>.Conflict("Cannot delete a job that has settled crew wage payouts.");
 
+            var previousStatus = entity.JobStatus;
             var touchedVehicles = entity.VehicleLogs.Select(l => l.VehicleId).Distinct().ToList();
             var touchedImplements = entity.VehicleLogs.Where(l => l.ImplementAssetId.HasValue).Select(l => l.ImplementAssetId!.Value).Distinct().ToList();
 
             await _repo.SoftDeleteJobAsync(entity, ct);
-            await _repo.SyncAssetAssignedStatusesAsync(tenantId, touchedVehicles, touchedImplements, ct);
+            if (previousStatus == JobStatusType.In_Progress)
+                await _repo.SyncAssetAssignedStatusesAsync(tenantId, touchedVehicles, touchedImplements, ct);
+
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Job deleted successfully.");
         }, $"deleting job {id}", ct);
 
@@ -581,14 +699,35 @@ public class JobService : BaseService, IJobService
             ? await _repo.GetActiveUserIdsAsync(tenantId, crewUserIds, ct)
             : new HashSet<long>();
         var validCrewRoles = crewRoleIds.Count > 0
-            ? await _repo.GetValidCrewRoleIdsAsync(tenantId, crewRoleIds, ct)
+            ? await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.Roles,
+                tenantId,
+                () => _repo.GetValidCrewRoleIdsAsync(tenantId, crewRoleIds, ct),
+                VersionedCacheHelper.DefaultReadTtl,
+                $"crew-roles:{string.Join(",", crewRoleIds.OrderBy(id => id))}")
             : new HashSet<long>();
         var salaryConfigs = crewUserIds.Count > 0
             ? await _repo.GetActiveSalaryConfigsForCrewResolutionAsync(tenantId, crewUserIds, ct)
             : Array.Empty<SalaryConfig>();
 
-        // Cache implement compatibility lookups per VehicleTypeId
-        var compatByVehicleType = new Dictionary<long, HashSet<long>>();
+        // Pre-batch implement compatibility & conflict lookups across all logs in one round-trip each
+        var implementVehicleTypeIds = implementIds.Count > 0
+            ? vehicles.Values.Where(v => v.IsImplement).Select(v => v.VehicleTypeId).Distinct().ToList()
+            : new List<long>();
+        var compatByVehicleType = implementIds.Count > 0 && implementVehicleTypeIds.Count > 0
+            ? await _repo.GetCompatibleImplementIdsByVehicleTypesAsync(tenantId, implementVehicleTypeIds, implementIds, ct)
+            : new Dictionary<long, HashSet<long>>();
+        var inProgressLogs = jobStatus == JobStatusType.In_Progress
+            ? await _repo.GetInProgressAssetLogsAsync(tenantId, vehicleIds, implementIds, existingJob?.JobId, ct)
+            : Array.Empty<(long VehicleId, long? ImplementAssetId, DateTime? StartTime, DateTime? EndTime)>();
+        var scheduledDates = jobStatus == JobStatusType.Scheduled
+            ? logRequests.Select(l => l.WorkDate).Distinct().ToList()
+            : new List<DateOnly>();
+        var scheduledConflicts = jobStatus == JobStatusType.Scheduled
+            ? await _repo.GetScheduledVehicleConflictsBatchAsync(tenantId, vehicleIds, scheduledDates, existingJob?.JobId, ct)
+            : new Dictionary<(long VehicleId, DateOnly WorkDate), string>();
+
         var now = DateTime.UtcNow;
         var builtLogs = new List<JobVehicleLog>(logRequests.Count);
 
@@ -654,15 +793,19 @@ public class JobService : BaseService, IJobService
             {
                 var startUtc = logReq.StartTime?.ToUniversalTime();
                 var endUtc = logReq.EndTime?.ToUniversalTime();
+                var hasStartEnd = startUtc.HasValue && endUtc.HasValue;
 
-                var (vehicleConflict, implementConflict) = await _repo.GetInProgressAssetConflictAsync(
-                    tenantId,
-                    vehicle.VehicleId,
-                    logReq.ImplementAssetId,
-                    startUtc,
-                    endUtc,
-                    existingJob?.JobId,
-                    ct);
+                var vehicleConflict = inProgressLogs.Any(l =>
+                    l.VehicleId == vehicle.VehicleId &&
+                    (!hasStartEnd || !l.StartTime.HasValue || !l.EndTime.HasValue ||
+                     (l.StartTime.Value < endUtc!.Value && l.EndTime.Value > startUtc!.Value)));
+
+                var implementConflict = !vehicleConflict &&
+                    logReq.ImplementAssetId.HasValue &&
+                    inProgressLogs.Any(l =>
+                        l.ImplementAssetId == logReq.ImplementAssetId.Value &&
+                        (!hasStartEnd || !l.StartTime.HasValue || !l.EndTime.HasValue ||
+                         (l.StartTime.Value < endUtc!.Value && l.EndTime.Value > startUtc!.Value)));
 
                 if (vehicleConflict)
                     return (ServiceResult<JobDto>.Conflict($"Vehicle {vehicle.VehicleNumber} is already assigned to another active In-Progress job (log #{logNum})."), null, maxKm, touchedVehicles, touchedImplements);
@@ -700,12 +843,7 @@ public class JobService : BaseService, IJobService
                         null, maxKm, touchedVehicles, touchedImplements);
                 }
 
-                var conflictingJobKey = await _repo.GetScheduledVehicleConflictJobKeyAsync(
-                    tenantId,
-                    vehicle.VehicleId,
-                    logReq.WorkDate,
-                    existingJob?.JobId,
-                    ct);
+                scheduledConflicts.TryGetValue((vehicle.VehicleId, logReq.WorkDate), out var conflictingJobKey);
 
                 if (!string.IsNullOrWhiteSpace(conflictingJobKey))
                 {
@@ -996,27 +1134,55 @@ public class JobService : BaseService, IJobService
 public class AdditionalJobService : BaseService, IAdditionalJobService
 {
     private readonly IOperationsRepository _repo;
+    private readonly IMemoryCache _memoryCache;
 
-    public AdditionalJobService(IOperationsRepository repo, ILogger<AdditionalJobService> logger) : base(logger)
+    public AdditionalJobService(
+        IOperationsRepository repo,
+        IMemoryCache memoryCache,
+        ILogger<AdditionalJobService> logger) : base(logger)
     {
         _repo = repo;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<AdditionalJobDto>>> GetAllAsync(long tenantId, long? jobId, PaginationFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedAdditionalJobsAsync(tenantId, jobId, filter, ct);
-            return ServiceResult<PagedResultDto<AdditionalJobDto>>.Ok(
-                PagedResultDto<AdditionalJobDto>.Create(items.Select(MapWaiting).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize));
+            var ttl = VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch);
+            var suffix = $"job:{jobId?.ToString() ?? "all"}:p:{filter.NormalizedPageNumber}:s:{filter.NormalizedPageSize}:q:{filter.NormalizedSearch ?? string.Empty}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.WaitingCharges,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedAdditionalJobsAsync(tenantId, jobId, filter, ct);
+                    return PagedResultDto<AdditionalJobDto>.Create(items.Select(MapWaiting).ToList(), total, filter.NormalizedPageNumber, filter.NormalizedPageSize);
+                },
+                ttl,
+                suffix);
+
+            return ServiceResult<PagedResultDto<AdditionalJobDto>>.Ok(paged);
         }, "retrieving waiting charges", ct);
 
     public Task<ServiceResult<AdditionalJobDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var entity = await _repo.GetAdditionalJobByIdAsync(tenantId, id, ct);
-            return entity == null
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.WaitingCharges,
+                tenantId,
+                async () =>
+                {
+                    var entity = await _repo.GetAdditionalJobByIdAsync(tenantId, id, ct);
+                    return entity == null ? null : MapWaiting(entity);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
+            return dto == null
                 ? ServiceResult<AdditionalJobDto>.NotFound($"Additional job entry {id} not found.")
-                : ServiceResult<AdditionalJobDto>.Ok(MapWaiting(entity));
+                : ServiceResult<AdditionalJobDto>.Ok(dto);
         }, $"retrieving additional job entry {id}", ct);
 
     public Task<ServiceResult<AdditionalJobDto>> CreateAsync(long tenantId, long actorUserId, CreateAdditionalJobRequest request, CancellationToken ct = default) =>
@@ -1055,6 +1221,7 @@ public class AdditionalJobService : BaseService, IAdditionalJobService
 
             var created = await _repo.AddAdditionalJobAsync(entity, ct);
             await _repo.RecalculateJobTotalsAsync(tenantId, request.JobId, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             return ServiceResult<AdditionalJobDto>.Created(MapWaiting(created), "Waiting time entry added successfully.");
         }, "creating additional job entry", ct);
 
@@ -1087,6 +1254,7 @@ public class AdditionalJobService : BaseService, IAdditionalJobService
 
             await _repo.UpdateAdditionalJobAsync(entity, ct);
             await _repo.RecalculateJobTotalsAsync(tenantId, entity.JobId, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             var reloaded = await _repo.GetAdditionalJobByIdAsync(tenantId, id, ct) ?? entity;
             return ServiceResult<AdditionalJobDto>.Ok(MapWaiting(reloaded), "Waiting time entry updated successfully.");
         }, $"updating additional job entry {id}", ct);
@@ -1104,6 +1272,7 @@ public class AdditionalJobService : BaseService, IAdditionalJobService
             entity.IsDelete = true;
             await _repo.UpdateAdditionalJobAsync(entity, ct);
             await _repo.RecalculateJobTotalsAsync(tenantId, entity.JobId, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Waiting time entry deleted successfully.");
         }, $"deleting additional job entry {id}", ct);
 
@@ -1150,39 +1319,68 @@ public class AdditionalJobService : BaseService, IAdditionalJobService
 public class JobPaymentService : BaseService, IJobPaymentService
 {
     private readonly IOperationsRepository _repo;
+    private readonly IMemoryCache _memoryCache;
 
-    public JobPaymentService(IOperationsRepository repo, ILogger<JobPaymentService> logger) : base(logger)
+    public JobPaymentService(
+        IOperationsRepository repo,
+        IMemoryCache memoryCache,
+        ILogger<JobPaymentService> logger) : base(logger)
     {
         _repo = repo;
+        _memoryCache = memoryCache;
     }
 
     public Task<ServiceResult<PagedResultDto<JobPaymentDto>>> GetAllAsync(long tenantId, JobPaymentFilterDto filter, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var (items, total) = await _repo.GetPagedJobPaymentsAsync(tenantId, filter, ct);
-            var customerIds = items.Where(p => p.Job != null).Select(p => p.Job!.CustomerId).Distinct().ToList();
-            var customerNames = await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct);
-            return ServiceResult<PagedResultDto<JobPaymentDto>>.Ok(
-                PagedResultDto<JobPaymentDto>.Create(
-                    items.Select(p => MapPayment(p, p.Job != null ? customerNames.GetValueOrDefault(p.Job.CustomerId) : null)).ToList(),
-                    total,
-                    filter.NormalizedPageNumber,
-                    filter.NormalizedPageSize));
+            var ttl = VersionedCacheHelper.ResolveQueryTtl(filter.NormalizedSearch);
+            var suffix = $"job:{filter.JobId?.ToString() ?? "all"}:c:{filter.CustomerId?.ToString() ?? "all"}:jk:{filter.JobKey?.Trim().ToUpperInvariant() ?? "all"}:st:{filter.SettlementStatus?.ToString() ?? "all"}:p:{filter.NormalizedPageNumber}:s:{filter.NormalizedPageSize}:q:{filter.NormalizedSearch ?? string.Empty}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.JobPayments,
+                tenantId,
+                async () =>
+                {
+                    var (items, total) = await _repo.GetPagedJobPaymentsAsync(tenantId, filter, ct);
+                    var customerIds = items.Where(p => p.Job != null).Select(p => p.Job!.CustomerId).Distinct().ToList();
+                    var customerNames = await _repo.GetCustomerNamesAsync(tenantId, customerIds, ct);
+                    return PagedResultDto<JobPaymentDto>.Create(
+                        items.Select(p => MapPayment(p, p.Job != null ? customerNames.GetValueOrDefault(p.Job.CustomerId) : null)).ToList(),
+                        total,
+                        filter.NormalizedPageNumber,
+                        filter.NormalizedPageSize);
+                },
+                ttl,
+                suffix);
+
+            return ServiceResult<PagedResultDto<JobPaymentDto>>.Ok(paged);
         }, "retrieving job payments", ct);
 
     public Task<ServiceResult<JobPaymentDto>> GetByIdAsync(long tenantId, long id, CancellationToken ct = default) =>
         ExecuteAsync(async () =>
         {
-            var entity = await _repo.GetJobPaymentByIdAsync(tenantId, id, ct);
-            if (entity == null)
-                return ServiceResult<JobPaymentDto>.NotFound($"Job payment {id} not found.");
+            var dto = await VersionedCacheHelper.GetOrCreateNullableAsync(
+                _memoryCache,
+                CacheScopes.JobPayments,
+                tenantId,
+                async () =>
+                {
+                    var entity = await _repo.GetJobPaymentByIdAsync(tenantId, id, ct);
+                    if (entity == null)
+                        return null;
 
-            var customerNames = entity.Job != null
-                ? await _repo.GetCustomerNamesAsync(tenantId, [entity.Job.CustomerId], ct)
-                : new Dictionary<long, string>();
+                    var customerNames = entity.Job != null
+                        ? await _repo.GetCustomerNamesAsync(tenantId, [entity.Job.CustomerId], ct)
+                        : new Dictionary<long, string>();
 
-            return ServiceResult<JobPaymentDto>.Ok(
-                MapPayment(entity, entity.Job != null ? customerNames.GetValueOrDefault(entity.Job.CustomerId) : null));
+                    return MapPayment(entity, entity.Job != null ? customerNames.GetValueOrDefault(entity.Job.CustomerId) : null);
+                },
+                VersionedCacheHelper.DefaultReadTtl,
+                $"id:{id}");
+
+            return dto == null
+                ? ServiceResult<JobPaymentDto>.NotFound($"Job payment {id} not found.")
+                : ServiceResult<JobPaymentDto>.Ok(dto);
         }, $"retrieving job payment {id}", ct);
 
     public Task<ServiceResult<JobPaymentDto>> CreateAsync(long tenantId, long actorUserId, CreateJobPaymentRequest request, CancellationToken ct = default) =>
@@ -1209,6 +1407,7 @@ public class JobPaymentService : BaseService, IJobPaymentService
             };
 
             var created = await _repo.AddJobPaymentAsync(entity, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [job.CustomerId], ct);
             return ServiceResult<JobPaymentDto>.Created(
                 MapPayment(created, customerNames.GetValueOrDefault(job.CustomerId)),
@@ -1319,6 +1518,7 @@ public class JobPaymentService : BaseService, IJobPaymentService
                 return ServiceResult<IReadOnlyList<JobPaymentDto>>.BadRequest("Payment amount could not be applied to any selected job.");
 
             await _repo.AddJobPaymentsBatchAsync(newPayments, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
 
             var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [request.CustomerId], ct);
             var customerName = customerNames.GetValueOrDefault(request.CustomerId);
@@ -1357,6 +1557,7 @@ public class JobPaymentService : BaseService, IJobPaymentService
             entity.UpdatedBy = actorUserId;
 
             await _repo.UpdateJobPaymentAsync(entity, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             var reloaded = await _repo.GetJobPaymentByIdAsync(tenantId, id, ct) ?? entity;
             var customerNames = await _repo.GetCustomerNamesAsync(tenantId, [job.CustomerId], ct);
             return ServiceResult<JobPaymentDto>.Ok(
@@ -1376,6 +1577,7 @@ public class JobPaymentService : BaseService, IJobPaymentService
 
             entity.IsDelete = true;
             await _repo.UpdateJobPaymentAsync(entity, ct);
+            TramsCacheInvalidator.OnJobMutation(_memoryCache, tenantId);
             return ServiceResult<bool>.Ok(true, "Job payment deleted successfully.");
         }, $"deleting job payment {id}", ct);
 

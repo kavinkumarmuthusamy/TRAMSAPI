@@ -35,13 +35,22 @@ public class SystemLogService : BaseService, ISystemLogService
         ExecuteAsync(async () =>
         {
             var scopedTenantId = ResolveScopedTenantId(filter.TenantId);
-            var (items, totalCount) = await _repository.GetPagedErrorLogsAsync(scopedTenantId, filter, cancellationToken);
-
-            var paged = PagedResultDto<ErrorLogDto>.Create(
-                items.Select(MapErrorLog).ToList(),
-                totalCount,
-                filter.NormalizedPageNumber,
-                filter.NormalizedPageSize);
+            var suffix = $"err:u{filter.UserId}:src{filter.Source?.Trim().ToLowerInvariant()}:sc{filter.StatusCode}:m{filter.HttpMethod}:f{filter.FromDate?.ToString("yyyyMMdd")}:t{filter.ToDate?.ToString("yyyyMMdd")}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.SystemLogs,
+                scopedTenantId ?? 0,
+                async () =>
+                {
+                    var (items, totalCount) = await _repository.GetPagedErrorLogsAsync(scopedTenantId, filter, cancellationToken);
+                    return PagedResultDto<ErrorLogDto>.Create(
+                        items.Select(MapErrorLog).ToList(),
+                        totalCount,
+                        filter.NormalizedPageNumber,
+                        filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.SystemLogReadTtl,
+                suffix);
 
             return ServiceResult<PagedResultDto<ErrorLogDto>>.Ok(paged);
         }, "retrieving error logs");
@@ -91,6 +100,7 @@ public class SystemLogService : BaseService, ISystemLogService
             };
 
             var saved = await _repository.AddErrorLogAsync(entity, cancellationToken);
+            TramsCacheInvalidator.OnSystemLogChanged(_memoryCache, saved.TenantId ?? 0);
             return ServiceResult<ErrorLogDto>.Created(MapErrorLog(saved), "Client error logged.");
         }, "logging client error");
 
@@ -106,13 +116,22 @@ public class SystemLogService : BaseService, ISystemLogService
             }
 
             var scopedTenantId = ResolveScopedTenantId(filter.TenantId);
-            var (items, totalCount) = await _repository.GetPagedDataAuditsAsync(scopedTenantId, filter, cancellationToken);
-
-            var paged = PagedResultDto<DataAuditDto>.Create(
-                items.Select(MapDataAudit).ToList(),
-                totalCount,
-                filter.NormalizedPageNumber,
-                filter.NormalizedPageSize);
+            var suffix = $"audit:tb{filter.TableName?.Trim().ToLowerInvariant()}:rec{filter.RecordId?.Trim()}:act{filter.Action}:u{filter.UserId}:f{filter.FromDate?.ToString("yyyyMMdd")}:t{filter.ToDate?.ToString("yyyyMMdd")}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.SystemLogs,
+                scopedTenantId ?? 0,
+                async () =>
+                {
+                    var (items, totalCount) = await _repository.GetPagedDataAuditsAsync(scopedTenantId, filter, cancellationToken);
+                    return PagedResultDto<DataAuditDto>.Create(
+                        items.Select(MapDataAudit).ToList(),
+                        totalCount,
+                        filter.NormalizedPageNumber,
+                        filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.SystemLogReadTtl,
+                suffix);
 
             return ServiceResult<PagedResultDto<DataAuditDto>>.Ok(paged);
         }, "retrieving data audit logs");
@@ -177,24 +196,33 @@ public class SystemLogService : BaseService, ISystemLogService
         ExecuteAsync(async () =>
         {
             var scopedTenantId = ResolveScopedTenantId(filter.TenantId);
-            var (items, totalCount) = await _repository.GetPagedLoginHistoriesAsync(scopedTenantId, filter, cancellationToken);
-
-            var paged = PagedResultDto<UserLoginHistoryDto>.Create(
-                items.Select(h => new UserLoginHistoryDto
+            var suffix = $"login:u{filter.UserId}:ev{filter.EventType}:f{filter.FromDate?.ToString("yyyyMMdd")}:t{filter.ToDate?.ToString("yyyyMMdd")}:p{filter.NormalizedPageNumber}:s{filter.NormalizedPageSize}:q{filter.NormalizedSearch}";
+            var paged = await VersionedCacheHelper.GetOrCreateTenantLookupAsync(
+                _memoryCache,
+                CacheScopes.SystemLogs,
+                scopedTenantId ?? 0,
+                async () =>
                 {
-                    LoginHistoryId = h.LoginHistoryId,
-                    TenantId = h.TenantId,
-                    UserId = h.UserId,
-                    UserName = h.User?.Name,
-                    UserEmail = h.User?.Email,
-                    EventType = h.EventType,
-                    EventTime = h.EventTime,
-                    IpAddress = h.IpAddress,
-                    DeviceInfo = h.DeviceInfo
-                }).ToList(),
-                totalCount,
-                filter.NormalizedPageNumber,
-                filter.NormalizedPageSize);
+                    var (items, totalCount) = await _repository.GetPagedLoginHistoriesAsync(scopedTenantId, filter, cancellationToken);
+                    return PagedResultDto<UserLoginHistoryDto>.Create(
+                        items.Select(h => new UserLoginHistoryDto
+                        {
+                            LoginHistoryId = h.LoginHistoryId,
+                            TenantId = h.TenantId,
+                            UserId = h.UserId,
+                            UserName = h.User?.Name,
+                            UserEmail = h.User?.Email,
+                            EventType = h.EventType,
+                            EventTime = h.EventTime,
+                            IpAddress = h.IpAddress,
+                            DeviceInfo = h.DeviceInfo
+                        }).ToList(),
+                        totalCount,
+                        filter.NormalizedPageNumber,
+                        filter.NormalizedPageSize);
+                },
+                VersionedCacheHelper.SystemLogReadTtl,
+                suffix);
 
             return ServiceResult<PagedResultDto<UserLoginHistoryDto>>.Ok(paged);
         }, "retrieving user login histories");
@@ -206,17 +234,26 @@ public class SystemLogService : BaseService, ISystemLogService
             return false;
         }
 
-        var user = await _authRepository.GetUserByIdAsync(_currentUser.UserId.Value, cancellationToken);
-        if (user == null || user.IsDelete || !user.IsActive || !user.IsSystemUser)
+        var userId = _currentUser.UserId.Value;
+        var cacheKey = $"auth:sys-dev:{userId}";
+        if (_memoryCache.TryGetValue(cacheKey, out bool isSysDev))
         {
-            return false;
+            return isSysDev;
         }
 
-        return user.UserRoleMappings.Any(m =>
-            m.IsActive &&
-            m.Role != null &&
-            m.Role.IsActive &&
-            string.Equals(m.Role.RoleName, "Developer", StringComparison.OrdinalIgnoreCase));
+        var user = await _authRepository.GetUserByIdAsync(userId, cancellationToken);
+        isSysDev = user != null &&
+                   !user.IsDelete &&
+                   user.IsActive &&
+                   user.IsSystemUser &&
+                   user.UserRoleMappings.Any(m =>
+                       m.IsActive &&
+                       m.Role != null &&
+                       m.Role.IsActive &&
+                       string.Equals(m.Role.RoleName, "Developer", StringComparison.OrdinalIgnoreCase));
+
+        _memoryCache.Set(cacheKey, isSysDev, TimeSpan.FromSeconds(30));
+        return isSysDev;
     }
 
     private long? ResolveScopedTenantId(long? requestedTenantId)

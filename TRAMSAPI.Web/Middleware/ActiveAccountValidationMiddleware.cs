@@ -86,6 +86,4 @@ public class ActiveAccountValidationMiddleware
         var payload = ApiResponse.Fail(message, StatusCodes.Status401Unauthorized, traceId: context.TraceIdentifier);
         return context.Response.WriteAsync(JsonSerializer.Serialize(payload, JsonOptions));
     }
-
-    private sealed record CachedAccountStatus(long TenantId, bool IsUserActive, bool IsTenantActive);
 }

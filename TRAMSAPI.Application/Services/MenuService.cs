@@ -67,14 +67,7 @@ public class MenuService : BaseService, IMenuService
         ExecuteAsync(async () =>
         {
             var effectiveFilter = filter ?? new PaginationFilterDto();
-            var catalogVersion = VersionedCacheHelper.GetMenuCatalogVersion(_memoryCache);
-            var listKey = CacheKeys.TenantLookupData(MenuListScope, 0, catalogVersion, catalogVersion);
-
-            if (!_memoryCache.TryGetValue(listKey, out List<MenuMaster>? menus) || menus == null)
-            {
-                menus = await _menuRepository.GetAllAsync();
-                _memoryCache.Set(listKey, menus, TimeSpan.FromMinutes(10));
-            }
+            var menus = await GetCachedMenusAsync();
 
             var isFullAccess = _currentUser.IsSystemUser || _currentUser.IsInRole("Developer");
             IEnumerable<MenuMaster> query = isFullAccess ? menus : menus.Where(m => !m.IsSystemMenu);
@@ -96,7 +89,8 @@ public class MenuService : BaseService, IMenuService
         CancellationToken cancellationToken = default) =>
         ExecuteAsync(async () =>
         {
-            var menu = await _menuRepository.GetByIdAsync(menuId);
+            var menus = await GetCachedMenusAsync();
+            var menu = menus.FirstOrDefault(m => m.MenuId == menuId);
             if (menu == null)
             {
                 return ServiceResult<MenuResponseDto>.NotFound("Menu not found.");
@@ -104,6 +98,20 @@ public class MenuService : BaseService, IMenuService
 
             return ServiceResult<MenuResponseDto>.Ok(MapToResponse(menu));
         }, $"retrieving menu {menuId}");
+
+    private async Task<List<MenuMaster>> GetCachedMenusAsync()
+    {
+        var catalogVersion = VersionedCacheHelper.GetMenuCatalogVersion(_memoryCache);
+        var listKey = CacheKeys.TenantLookupData(MenuListScope, 0, catalogVersion, catalogVersion);
+
+        if (!_memoryCache.TryGetValue(listKey, out List<MenuMaster>? menus) || menus == null)
+        {
+            menus = await _menuRepository.GetAllAsync();
+            _memoryCache.Set(listKey, menus, TimeSpan.FromMinutes(10));
+        }
+
+        return menus;
+    }
 
     public Task<ServiceResult<MenuResponseDto>> UpdateMenuAsync(
         long menuId,

@@ -1,4 +1,7 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Operations;
 using TRAMSAPI.Application.Interfaces;
@@ -300,83 +303,208 @@ public class OperationsRepository : IOperationsRepository
         IReadOnlyCollection<long> jobIds,
         CancellationToken ct)
     {
-        var logs = await _context.JobVehicleLogs
-            .AsNoTracking()
-            .Where(l => l.TenantId == tenantId && jobIds.Contains(l.JobId))
-            .OrderBy(l => l.WorkDate)
-            .ThenBy(l => l.JobVehicleLogId)
-            .Select(l => new JobVehicleLogDto
+        if (jobIds.Count == 0)
+            return new Dictionary<long, IReadOnlyList<JobVehicleLogDto>>();
+
+        var jobIdArray = jobIds.Distinct().ToArray();
+        var logs = new List<JobVehicleLogDto>();
+        var billingByLog = new Dictionary<long, List<JobBillingItemDto>>();
+        var waitingByLog = new Dictionary<long, List<JobWaitingChargeDto>>();
+        var crewByLog = new Dictionary<long, List<JobCrewAssignmentDto>>();
+
+        var conn = (NpgsqlConnection)_context.Database.GetDbConnection();
+        var shouldClose = conn.State != ConnectionState.Open;
+        if (shouldClose)
+            await conn.OpenAsync(ct);
+
+        try
+        {
+            await using var batch = conn.CreateBatch();
+            batch.Transaction = _context.Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
+
+            var cmdLogs = batch.CreateBatchCommand();
+            cmdLogs.CommandText = @"
+SELECT l.job_vehicle_log_id, l.tenant_id, l.job_id, l.work_date, l.vehicle_id,
+       v.vehicle_number, l.implement_asset_id, ia.implement_code, ia.name,
+       l.rate_card_id, rc.rate_card_name, l.start_reading, l.end_reading,
+       l.start_time, l.end_time, l.line_total_amount, l.remarks, l.created_at
+FROM trams.tb_trams_job_vehicle_log l
+LEFT JOIN trams.tb_trams_vehicle v ON v.vehicle_id = l.vehicle_id AND v.is_delete = false
+LEFT JOIN trams.tb_trams_implement_asset ia ON ia.implement_asset_id = l.implement_asset_id AND ia.is_delete = false
+LEFT JOIN trams.tb_trams_rate_card rc ON rc.rate_card_id = l.rate_card_id AND rc.is_delete = false
+WHERE l.tenant_id = @tid AND l.is_delete = false AND l.job_id = ANY(@jobIds)
+ORDER BY l.work_date, l.job_vehicle_log_id;";
+            cmdLogs.Parameters.AddWithValue("tid", tenantId);
+            cmdLogs.Parameters.AddWithValue("jobIds", jobIdArray);
+            batch.BatchCommands.Add(cmdLogs);
+
+            var cmdBilling = batch.CreateBatchCommand();
+            cmdBilling.CommandText = @"
+SELECT bi.job_billing_item_id, bi.tenant_id, bi.job_vehicle_log_id,
+       bi.charge_type, bi.unit_type, bi.quantity, bi.rate_per_unit,
+       bi.amount, bi.description
+FROM trams.tb_trams_job_billing_item bi
+INNER JOIN trams.tb_trams_job_vehicle_log l ON l.job_vehicle_log_id = bi.job_vehicle_log_id
+WHERE bi.tenant_id = @tid AND bi.is_delete = false
+  AND l.tenant_id = @tid AND l.is_delete = false AND l.job_id = ANY(@jobIds)
+ORDER BY bi.job_billing_item_id;";
+            cmdBilling.Parameters.AddWithValue("tid", tenantId);
+            cmdBilling.Parameters.AddWithValue("jobIds", jobIdArray);
+            batch.BatchCommands.Add(cmdBilling);
+
+            var cmdWaiting = batch.CreateBatchCommand();
+            cmdWaiting.CommandText = @"
+SELECT aj.waiting_id, aj.tenant_id, aj.job_id, aj.job_vehicle_log_id,
+       aj.waiting_start_time, aj.waiting_end_time, aj.amount, aj.reason, aj.created_at
+FROM trams.tb_trams_additional_job aj
+INNER JOIN trams.tb_trams_job_vehicle_log l ON l.job_vehicle_log_id = aj.job_vehicle_log_id
+WHERE aj.tenant_id = @tid AND aj.is_delete = false
+  AND l.tenant_id = @tid AND l.is_delete = false AND l.job_id = ANY(@jobIds)
+ORDER BY aj.waiting_start_time, aj.waiting_id;";
+            cmdWaiting.Parameters.AddWithValue("tid", tenantId);
+            cmdWaiting.Parameters.AddWithValue("jobIds", jobIdArray);
+            batch.BatchCommands.Add(cmdWaiting);
+
+            var cmdCrew = batch.CreateBatchCommand();
+            cmdCrew.CommandText = @"
+SELECT ca.job_crew_id, ca.tenant_id, ca.job_vehicle_log_id,
+       ca.user_id, u.name, ca.role_id, r.role_name,
+       ca.salary_config_id, ca.earned_amount, ca.bata_allowance,
+       ca.is_settled, ca.created_at
+FROM trams.tb_trams_job_crew_assignment ca
+INNER JOIN trams.tb_trams_job_vehicle_log l ON l.job_vehicle_log_id = ca.job_vehicle_log_id
+LEFT JOIN trams.tb_trams_user u ON u.user_id = ca.user_id AND u.is_delete = false
+LEFT JOIN trams.tb_trams_role r ON r.role_id = ca.role_id AND r.is_delete = false
+WHERE ca.tenant_id = @tid AND ca.is_delete = false
+  AND l.tenant_id = @tid AND l.is_delete = false AND l.job_id = ANY(@jobIds)
+ORDER BY ca.role_id, ca.job_crew_id;";
+            cmdCrew.Parameters.AddWithValue("tid", tenantId);
+            cmdCrew.Parameters.AddWithValue("jobIds", jobIdArray);
+            batch.BatchCommands.Add(cmdCrew);
+
+            await using var reader = await batch.ExecuteReaderAsync(ct);
+
+            while (await reader.ReadAsync(ct))
             {
-                JobVehicleLogId = l.JobVehicleLogId,
-                TenantId = l.TenantId,
-                JobId = l.JobId,
-                WorkDate = l.WorkDate,
-                VehicleId = l.VehicleId,
-                VehicleNumber = l.Vehicle != null ? l.Vehicle.VehicleNumber : null,
-                ImplementAssetId = l.ImplementAssetId,
-                ImplementCode = l.ImplementAsset != null ? l.ImplementAsset.ImplementCode : null,
-                ImplementName = l.ImplementAsset != null ? l.ImplementAsset.Name : null,
-                RateCardId = l.RateCardId,
-                RateCardName = l.RateCard != null ? l.RateCard.RateCardName : null,
-                StartReading = l.StartReading,
-                EndReading = l.EndReading,
-                StartTime = l.StartTime,
-                EndTime = l.EndTime,
-                LineTotalAmount = l.LineTotalAmount,
-                Remarks = l.Remarks,
-                CreatedAt = l.CreatedAt,
-                BillingItems = l.BillingItems
-                    .OrderBy(b => b.JobBillingItemId)
-                    .Select(b => new JobBillingItemDto
+                logs.Add(new JobVehicleLogDto
+                {
+                    JobVehicleLogId = reader.GetInt64(0),
+                    TenantId = reader.GetInt64(1),
+                    JobId = reader.GetInt64(2),
+                    WorkDate = reader.GetFieldValue<DateOnly>(3),
+                    VehicleId = reader.GetInt64(4),
+                    VehicleNumber = await reader.IsDBNullAsync(5, ct) ? null : reader.GetString(5),
+                    ImplementAssetId = await reader.IsDBNullAsync(6, ct) ? null : reader.GetInt64(6),
+                    ImplementCode = await reader.IsDBNullAsync(7, ct) ? null : reader.GetString(7),
+                    ImplementName = await reader.IsDBNullAsync(8, ct) ? null : reader.GetString(8),
+                    RateCardId = await reader.IsDBNullAsync(9, ct) ? null : reader.GetInt64(9),
+                    RateCardName = await reader.IsDBNullAsync(10, ct) ? null : reader.GetString(10),
+                    StartReading = await reader.IsDBNullAsync(11, ct) ? null : reader.GetDecimal(11),
+                    EndReading = await reader.IsDBNullAsync(12, ct) ? null : reader.GetDecimal(12),
+                    StartTime = await reader.IsDBNullAsync(13, ct) ? null : reader.GetDateTime(13),
+                    EndTime = await reader.IsDBNullAsync(14, ct) ? null : reader.GetDateTime(14),
+                    LineTotalAmount = reader.GetDecimal(15),
+                    Remarks = await reader.IsDBNullAsync(16, ct) ? null : reader.GetString(16),
+                    CreatedAt = reader.GetDateTime(17)
+                });
+            }
+
+            if (await reader.NextResultAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    var logId = reader.GetInt64(2);
+                    if (!billingByLog.TryGetValue(logId, out var list))
                     {
-                        JobBillingItemId = b.JobBillingItemId,
-                        TenantId = b.TenantId,
-                        JobVehicleLogId = b.JobVehicleLogId,
-                        ChargeType = b.ChargeType,
-                        UnitType = b.UnitType,
-                        Quantity = b.Quantity,
-                        RatePerUnit = b.RatePerUnit,
-                        Amount = b.Amount,
-                        Description = b.Description
-                    })
-                    .ToList(),
-                WaitingCharges = l.AdditionalJobs
-                    .OrderBy(w => w.WaitingStartTime)
-                    .ThenBy(w => w.WaitingId)
-                    .Select(w => new JobWaitingChargeDto
+                        list = new List<JobBillingItemDto>();
+                        billingByLog[logId] = list;
+                    }
+
+                    list.Add(new JobBillingItemDto
                     {
-                        WaitingId = w.WaitingId,
-                        TenantId = w.TenantId,
-                        JobId = w.JobId,
-                        JobVehicleLogId = w.JobVehicleLogId,
-                        WaitingStartTime = w.WaitingStartTime,
-                        WaitingEndTime = w.WaitingEndTime,
-                        Amount = w.Amount,
-                        Reason = w.Reason,
-                        CreatedAt = w.CreatedAt
-                    })
-                    .ToList(),
-                CrewAssignments = l.CrewAssignments
-                    .OrderBy(c => c.RoleId)
-                    .ThenBy(c => c.JobCrewId)
-                    .Select(c => new JobCrewAssignmentDto
+                        JobBillingItemId = reader.GetInt64(0),
+                        TenantId = reader.GetInt64(1),
+                        JobVehicleLogId = logId,
+                        ChargeType = (ChargeType)reader.GetInt32(3),
+                        UnitType = (UnitsType)reader.GetInt32(4),
+                        Quantity = reader.GetDecimal(5),
+                        RatePerUnit = reader.GetDecimal(6),
+                        Amount = reader.GetDecimal(7),
+                        Description = await reader.IsDBNullAsync(8, ct) ? null : reader.GetString(8)
+                    });
+                }
+            }
+
+            if (await reader.NextResultAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    var logId = reader.GetInt64(3);
+                    if (!waitingByLog.TryGetValue(logId, out var list))
                     {
-                        JobCrewId = c.JobCrewId,
-                        TenantId = c.TenantId,
-                        JobVehicleLogId = c.JobVehicleLogId,
-                        UserId = c.UserId,
-                        UserName = c.User != null ? c.User.Name : null,
-                        RoleId = c.RoleId,
-                        RoleName = c.Role != null ? c.Role.RoleName : null,
-                        SalaryConfigId = c.SalaryConfigId,
-                        EarnedAmount = c.EarnedAmount,
-                        BataAllowance = c.BataAllowance,
-                        IsSettled = c.IsSettled,
-                        CreatedAt = c.CreatedAt
-                    })
-                    .ToList()
-            })
-            .ToListAsync(ct);
+                        list = new List<JobWaitingChargeDto>();
+                        waitingByLog[logId] = list;
+                    }
+
+                    list.Add(new JobWaitingChargeDto
+                    {
+                        WaitingId = reader.GetInt64(0),
+                        TenantId = reader.GetInt64(1),
+                        JobId = reader.GetInt64(2),
+                        JobVehicleLogId = logId,
+                        WaitingStartTime = reader.GetDateTime(4),
+                        WaitingEndTime = reader.GetDateTime(5),
+                        Amount = reader.GetDecimal(6),
+                        Reason = await reader.IsDBNullAsync(7, ct) ? null : reader.GetString(7),
+                        CreatedAt = reader.GetDateTime(8)
+                    });
+                }
+            }
+
+            if (await reader.NextResultAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    var logId = reader.GetInt64(2);
+                    if (!crewByLog.TryGetValue(logId, out var list))
+                    {
+                        list = new List<JobCrewAssignmentDto>();
+                        crewByLog[logId] = list;
+                    }
+
+                    list.Add(new JobCrewAssignmentDto
+                    {
+                        JobCrewId = reader.GetInt64(0),
+                        TenantId = reader.GetInt64(1),
+                        JobVehicleLogId = logId,
+                        UserId = reader.GetInt64(3),
+                        UserName = await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4),
+                        RoleId = reader.GetInt64(5),
+                        RoleName = await reader.IsDBNullAsync(6, ct) ? null : reader.GetString(6),
+                        SalaryConfigId = await reader.IsDBNullAsync(7, ct) ? null : reader.GetInt64(7),
+                        EarnedAmount = reader.GetDecimal(8),
+                        BataAllowance = await reader.IsDBNullAsync(9, ct) ? null : reader.GetDecimal(9),
+                        IsSettled = reader.GetBoolean(10),
+                        CreatedAt = reader.GetDateTime(11)
+                    });
+                }
+            }
+        }
+        finally
+        {
+            if (shouldClose)
+                await conn.CloseAsync();
+        }
+
+        foreach (var log in logs)
+        {
+            if (billingByLog.TryGetValue(log.JobVehicleLogId, out var billing))
+                log.BillingItems = billing;
+            if (waitingByLog.TryGetValue(log.JobVehicleLogId, out var waiting))
+                log.WaitingCharges = waiting;
+            if (crewByLog.TryGetValue(log.JobVehicleLogId, out var crew))
+                log.CrewAssignments = crew;
+        }
 
         return logs
             .GroupBy(l => l.JobId)
@@ -536,6 +664,36 @@ public class OperationsRepository : IOperationsRepository
         return (false, implementConflict);
     }
 
+    public async Task<IReadOnlyList<(long VehicleId, long? ImplementAssetId, DateTime? StartTime, DateTime? EndTime)>> GetInProgressAssetLogsAsync(
+        long tenantId,
+        IReadOnlyCollection<long> vehicleIds,
+        IReadOnlyCollection<long> implementAssetIds,
+        long? excludeJobId = null,
+        CancellationToken ct = default)
+    {
+        var vIds = vehicleIds.Where(id => id > 0).Distinct().ToList();
+        var iIds = implementAssetIds.Where(id => id > 0).Distinct().ToList();
+        if (vIds.Count == 0 && iIds.Count == 0)
+            return Array.Empty<(long, long?, DateTime?, DateTime?)>();
+
+        var query = _context.JobVehicleLogs
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId &&
+                        l.Job != null &&
+                        l.Job.JobStatus == JobStatusType.In_Progress &&
+                        (vIds.Contains(l.VehicleId) ||
+                         (l.ImplementAssetId.HasValue && iIds.Contains(l.ImplementAssetId.Value))));
+
+        if (excludeJobId.HasValue)
+            query = query.Where(l => l.JobId != excludeJobId.Value);
+
+        var rows = await query
+            .Select(l => new { l.VehicleId, l.ImplementAssetId, l.StartTime, l.EndTime })
+            .ToListAsync(ct);
+
+        return rows.Select(r => (r.VehicleId, r.ImplementAssetId, r.StartTime, r.EndTime)).ToList();
+    }
+
     public Task<string?> GetScheduledVehicleConflictJobKeyAsync(
         long tenantId,
         long vehicleId,
@@ -558,6 +716,43 @@ public class OperationsRepository : IOperationsRepository
             .OrderByDescending(l => l.JobId)
             .Select(l => l.Job!.JobKey)
             .FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<Dictionary<(long VehicleId, DateOnly WorkDate), string>> GetScheduledVehicleConflictsBatchAsync(
+        long tenantId,
+        IReadOnlyCollection<long> vehicleIds,
+        IReadOnlyCollection<DateOnly> workDates,
+        long? excludeJobId = null,
+        CancellationToken ct = default)
+    {
+        var vIds = vehicleIds.Where(id => id > 0).Distinct().ToList();
+        var dates = workDates.Distinct().ToList();
+        var result = new Dictionary<(long VehicleId, DateOnly WorkDate), string>();
+        if (vIds.Count == 0 || dates.Count == 0)
+            return result;
+
+        var query = _context.JobVehicleLogs
+            .AsNoTracking()
+            .Where(l => l.TenantId == tenantId &&
+                        vIds.Contains(l.VehicleId) &&
+                        dates.Contains(l.WorkDate) &&
+                        l.Job != null &&
+                        (l.Job.JobStatus == JobStatusType.Scheduled || l.Job.JobStatus == JobStatusType.In_Progress));
+
+        if (excludeJobId.HasValue)
+            query = query.Where(l => l.JobId != excludeJobId.Value);
+
+        var rows = await query
+            .OrderByDescending(l => l.JobId)
+            .Select(l => new { l.VehicleId, l.WorkDate, l.Job!.JobKey })
+            .ToListAsync(ct);
+
+        foreach (var row in rows)
+        {
+            result.TryAdd((row.VehicleId, row.WorkDate), row.JobKey);
+        }
+
+        return result;
     }
 
     public async Task SyncAssetAssignedStatusesAsync(
@@ -861,9 +1056,6 @@ public class OperationsRepository : IOperationsRepository
     {
         var query = _context.AdditionalJobs
             .AsNoTracking()
-            .Include(a => a.Job)
-            .Include(a => a.JobVehicleLog)
-                .ThenInclude(l => l!.Vehicle)
             .Where(a => a.TenantId == tenantId &&
                         a.Job != null &&
                         !a.Job.IsDelete &&
@@ -939,7 +1131,6 @@ public class OperationsRepository : IOperationsRepository
     {
         var query = _context.JobPayments
             .AsNoTracking()
-            .Include(p => p.Job)
             .Where(p => p.TenantId == tenantId &&
                         p.Job != null &&
                         !p.Job.IsDelete &&
@@ -1205,6 +1396,105 @@ public class OperationsRepository : IOperationsRepository
             .ToListAsync(ct);
 
         return allowed.ToHashSet();
+    }
+
+    public async Task<Dictionary<long, HashSet<long>>> GetCompatibleImplementIdsByVehicleTypesAsync(
+        long tenantId,
+        IReadOnlyCollection<long> vehicleTypeIds,
+        IReadOnlyCollection<long> implementAssetIds,
+        CancellationToken ct = default)
+    {
+        var vtIds = vehicleTypeIds.Where(id => id > 0).Distinct().ToList();
+        var ids = implementAssetIds.Where(id => id > 0).Distinct().ToList();
+        var result = vtIds.ToDictionary(vt => vt, _ => new HashSet<long>());
+        if (vtIds.Count == 0 || ids.Count == 0)
+            return result;
+
+        var rows = await _context.ImplementAssets
+            .AsNoTracking()
+            .Where(a => a.TenantId == tenantId && ids.Contains(a.ImplementAssetId))
+            .Select(a => new
+            {
+                a.ImplementAssetId,
+                HasImplementMaster = a.ImplementMasterId.HasValue,
+                ActiveMaster = a.ImplementMasterId.HasValue
+                    ? _context.ImplementationMasters
+                        .Where(m => (m.TenantId == tenantId || m.TenantId == 0) &&
+                                    m.ImplementationMasterId == a.ImplementMasterId.Value &&
+                                    m.IsActive)
+                        .Select(m => new { m.VehicleTypeId })
+                        .FirstOrDefault()
+                    : null
+            })
+            .ToListAsync(ct);
+
+        foreach (var row in rows)
+        {
+            if (!row.HasImplementMaster)
+            {
+                foreach (var vtId in vtIds)
+                    result[vtId].Add(row.ImplementAssetId);
+            }
+            else if (row.ActiveMaster != null)
+            {
+                if (!row.ActiveMaster.VehicleTypeId.HasValue)
+                {
+                    foreach (var vtId in vtIds)
+                        result[vtId].Add(row.ImplementAssetId);
+                }
+                else if (result.TryGetValue(row.ActiveMaster.VehicleTypeId.Value, out var set))
+                {
+                    set.Add(row.ImplementAssetId);
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public async Task<RateCardReferenceValidationResult> ValidateRateCardReferencesAsync(
+        long tenantId,
+        long? vehicleTypeId,
+        long? vehicleId,
+        long? implementMasterId,
+        long? implementAssetId,
+        long? customerId,
+        CancellationToken ct = default)
+    {
+        var check = await _context.TablesList
+            .AsNoTracking()
+            .Select(_ => new
+            {
+                VehicleTypeExists = !vehicleTypeId.HasValue || _context.VehicleTypes.Any(t =>
+                    (t.TenantId == tenantId || t.TenantId == 0) &&
+                    t.VehicleTypeId == vehicleTypeId.Value &&
+                    t.Status != VehicleMasterStatus.Deleted),
+                VehicleExists = !vehicleId.HasValue || _context.Vehicles.Any(v =>
+                    v.TenantId == tenantId && v.VehicleId == vehicleId.Value),
+                ImplementMasterExists = !implementMasterId.HasValue || _context.ImplementationMasters.Any(m =>
+                    (m.TenantId == tenantId || m.TenantId == 0) && m.ImplementationMasterId == implementMasterId.Value),
+                ImplementAssetExists = !implementAssetId.HasValue || _context.ImplementAssets.Any(i =>
+                    i.TenantId == tenantId && i.ImplementAssetId == implementAssetId.Value),
+                CustomerExists = !customerId.HasValue || _context.Users.Any(u =>
+                    u.TenantId == tenantId &&
+                    u.UserId == customerId.Value &&
+                    u.IsActive &&
+                    u.UserRoleMappings.Any(m =>
+                        m.TenantId == tenantId &&
+                        m.IsActive &&
+                        m.Role != null &&
+                        m.Role.IsActive &&
+                        (m.Role.RoleName.ToLower().Contains("customer") ||
+                         m.Role.RoleName.ToLower().Contains("client"))))
+            })
+            .FirstAsync(ct);
+
+        return new RateCardReferenceValidationResult(
+            check.VehicleTypeExists,
+            check.VehicleExists,
+            check.ImplementMasterExists,
+            check.ImplementAssetExists,
+            check.CustomerExists);
     }
 
     public Task<ImplementAsset?> GetImplementAssetByIdAsync(long tenantId, long implementAssetId, CancellationToken ct = default) =>
