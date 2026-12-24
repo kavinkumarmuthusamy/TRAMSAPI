@@ -133,6 +133,7 @@ builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddHostedService<BackgroundAuditHostedService>();
 builder.Services.AddHostedService<DatabaseWarmupHostedService>();
+builder.Services.AddHostedService<AiRetentionHostedService>();
 
 // Configure Rate Limiting (Protects Login from brute force attacks)
 builder.Services.AddRateLimiter(options =>
@@ -158,6 +159,21 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(1),
             QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
             QueueLimit = 0
+        });
+    });
+
+    options.AddPolicy("AiLimiter", httpContext =>
+    {
+        var userKey = httpContext.User.FindFirst("user_id")?.Value
+                      ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                      ?? "anonymous";
+        var limit = builder.Configuration.GetValue("AiSettings:ChatRateLimitPerMinute", 20);
+        return RateLimitPartition.GetFixedWindowLimiter(userKey, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = Math.Max(5, limit),
+            Window = TimeSpan.FromMinutes(1),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 2
         });
     });
 });

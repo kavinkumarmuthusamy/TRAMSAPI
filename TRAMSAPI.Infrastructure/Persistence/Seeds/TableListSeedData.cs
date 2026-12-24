@@ -44,7 +44,14 @@ public static class TableListSeedData
             new TableList { TableListId = 33, TableName = "tb_trams_rate_card_item", CreatedAt = seedDate },
             new TableList { TableListId = 34, TableName = "tb_trams_job_vehicle_log", CreatedAt = seedDate },
             new TableList { TableListId = 35, TableName = "tb_trams_job_billing_item", CreatedAt = seedDate },
-            new TableList { TableListId = 36, TableName = "tb_trams_job_crew_assignment", CreatedAt = seedDate }
+            new TableList { TableListId = 36, TableName = "tb_trams_job_crew_assignment", CreatedAt = seedDate },
+            new TableList { TableListId = 37, TableName = "tb_trams_ai_conversation", CreatedAt = seedDate },
+            new TableList { TableListId = 38, TableName = "tb_trams_ai_message", CreatedAt = seedDate },
+            new TableList { TableListId = 39, TableName = "tb_trams_ai_action_proposal", CreatedAt = seedDate },
+            new TableList { TableListId = 40, TableName = "tb_trams_ai_feedback", CreatedAt = seedDate },
+            new TableList { TableListId = 41, TableName = "tb_trams_ai_usage_log", CreatedAt = seedDate },
+            new TableList { TableListId = 42, TableName = "tb_trams_ai_audit_log", CreatedAt = seedDate },
+            new TableList { TableListId = 43, TableName = "tb_trams_ai_media_asset", CreatedAt = seedDate }
         );
     }
 }

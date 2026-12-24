@@ -68,6 +68,7 @@ public static class DependencyInjection
         services.AddScoped<IVehicleMaintenanceRecordRepository, VehicleMaintenanceRecordRepository>();
         services.AddScoped<IExpenseCategoryRepository, ExpenseCategoryRepository>();
         services.AddScoped<IExpenseRepository, ExpenseRepository>();
+        services.AddScoped<IAiRepository, AiRepository>();
 
         // Infrastructure Services
         services.AddSingleton<IAccountNumberProtector, AccountNumberProtector>();
@@ -76,6 +77,7 @@ public static class DependencyInjection
         services.AddScoped<IOtpNotificationService, EmailNotificationService>();
         services.AddScoped<ITranslationService, TranslationService>();
         services.AddSingleton<ICloudinaryService, CloudinaryService>();
+        services.AddSingleton<IAiEngineClient, AiEngineClient>();
 
         // Vehicle Master Repositories
         services.AddScoped<IVehicleCategoryRepository, VehicleCategoryRepository>();

@@ -81,6 +81,15 @@ public class ApplicationDbContext : DbContext
     public DbSet<DataAudit> DataAudits => Set<DataAudit>();
     public DbSet<ErrorLog> ErrorLogs => Set<ErrorLog>();
 
+    // TRAMS AI
+    public DbSet<AiConversation> AiConversations => Set<AiConversation>();
+    public DbSet<AiMessage> AiMessages => Set<AiMessage>();
+    public DbSet<AiActionProposal> AiActionProposals => Set<AiActionProposal>();
+    public DbSet<AiFeedback> AiFeedbacks => Set<AiFeedback>();
+    public DbSet<AiUsageLog> AiUsageLogs => Set<AiUsageLog>();
+    public DbSet<AiAuditLog> AiAuditLogs => Set<AiAuditLog>();
+    public DbSet<AiMediaAsset> AiMediaAssets => Set<AiMediaAsset>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);

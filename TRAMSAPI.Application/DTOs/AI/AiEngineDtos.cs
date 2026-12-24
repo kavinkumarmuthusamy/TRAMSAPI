@@ -1,0 +1,282 @@
+using System.Text.Json.Serialization;
+
+namespace TRAMSAPI.Application.DTOs.AI;
+
+public class AiEngineToolDefinitionDto
+{
+    [JsonPropertyName("name")]
+    public string Name { get; set; } = string.Empty;
+
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+
+    [JsonPropertyName("is_write")]
+    public bool IsWrite { get; set; }
+
+    [JsonPropertyName("is_destructive")]
+    public bool IsDestructive { get; set; }
+
+    [JsonPropertyName("menu_key")]
+    public string MenuKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("required_action")]
+    public string RequiredAction { get; set; } = string.Empty;
+
+    [JsonPropertyName("parameters_schema")]
+    public Dictionary<string, object> ParametersSchema { get; set; } = new();
+}
+
+public class AiEngineHistoryTurnDto
+{
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = "user";
+
+    [JsonPropertyName("content")]
+    public string Content { get; set; } = string.Empty;
+}
+
+public class AiEngineToolCallDto
+{
+    [JsonPropertyName("call_id")]
+    public string CallId { get; set; } = string.Empty;
+
+    [JsonPropertyName("tool_name")]
+    public string ToolName { get; set; } = string.Empty;
+
+    [JsonPropertyName("arguments")]
+    public Dictionary<string, object?> Arguments { get; set; } = new();
+}
+
+public class AiEngineToolOutputDto
+{
+    [JsonPropertyName("call_id")]
+    public string CallId { get; set; } = string.Empty;
+
+    [JsonPropertyName("tool_name")]
+    public string ToolName { get; set; } = string.Empty;
+
+    [JsonPropertyName("succeeded")]
+    public bool Succeeded { get; set; } = true;
+
+    [JsonPropertyName("output_json")]
+    public string OutputJson { get; set; } = "{}";
+}
+
+public class AiEngineMediaContextDto
+{
+    [JsonPropertyName("media_asset_id")]
+    public long? MediaAssetId { get; set; }
+
+    [JsonPropertyName("asset_kind")]
+    public string AssetKind { get; set; } = "meter_photo";
+
+    [JsonPropertyName("extracted_summary")]
+    public string ExtractedSummary { get; set; } = string.Empty;
+
+    [JsonPropertyName("raw_ocr_text")]
+    public string RawOcrText { get; set; } = string.Empty;
+
+    [JsonPropertyName("injection_detected")]
+    public bool InjectionDetected { get; set; }
+}
+
+public class AiEngineFeedbackHintDto
+{
+    [JsonPropertyName("prompt_example")]
+    public string PromptExample { get; set; } = string.Empty;
+
+    [JsonPropertyName("corrected_guidance")]
+    public string CorrectedGuidance { get; set; } = string.Empty;
+}
+
+public class AiEngineChatTurnRequestDto
+{
+    [JsonPropertyName("company_name")]
+    public string CompanyName { get; set; } = string.Empty;
+
+    [JsonPropertyName("user_display_name")]
+    public string UserDisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("user_roles")]
+    public List<string> UserRoles { get; set; } = new();
+
+    [JsonPropertyName("message")]
+    public string Message { get; set; } = string.Empty;
+
+    [JsonPropertyName("language")]
+    public string Language { get; set; } = "auto";
+
+    [JsonPropertyName("preferred_provider")]
+    public string? PreferredProvider { get; set; }
+
+    [JsonPropertyName("reference_date")]
+    public string ReferenceDate { get; set; } = string.Empty;
+
+    [JsonPropertyName("permitted_tools")]
+    public List<AiEngineToolDefinitionDto> PermittedTools { get; set; } = new();
+
+    [JsonPropertyName("denied_capabilities")]
+    public List<string> DeniedCapabilities { get; set; } = new();
+
+    [JsonPropertyName("history")]
+    public List<AiEngineHistoryTurnDto> History { get; set; } = new();
+
+    [JsonPropertyName("tool_round_outputs")]
+    public List<AiEngineToolOutputDto> ToolRoundOutputs { get; set; } = new();
+
+    [JsonPropertyName("media_context")]
+    public AiEngineMediaContextDto? MediaContext { get; set; }
+
+    [JsonPropertyName("approved_feedback_hints")]
+    public List<AiEngineFeedbackHintDto> ApprovedFeedbackHints { get; set; } = new();
+
+    [JsonPropertyName("use_rag")]
+    public bool UseRag { get; set; } = true;
+}
+
+public class AiEngineUsageDto
+{
+    [JsonPropertyName("provider_key")]
+    public string ProviderKey { get; set; } = string.Empty;
+
+    [JsonPropertyName("model_name")]
+    public string ModelName { get; set; } = string.Empty;
+
+    [JsonPropertyName("prompt_tokens")]
+    public int PromptTokens { get; set; }
+
+    [JsonPropertyName("completion_tokens")]
+    public int CompletionTokens { get; set; }
+
+    [JsonPropertyName("total_tokens")]
+    public int TotalTokens { get; set; }
+
+    [JsonPropertyName("estimated_cost_usd")]
+    public decimal EstimatedCostUsd { get; set; }
+
+    [JsonPropertyName("latency_ms")]
+    public int LatencyMs { get; set; }
+}
+
+public class AiEngineChatTurnResponseDto
+{
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = "final_answer";
+
+    [JsonPropertyName("reply")]
+    public string Reply { get; set; } = string.Empty;
+
+    [JsonPropertyName("detected_language")]
+    public string DetectedLanguage { get; set; } = "en";
+
+    [JsonPropertyName("normalized_query_hint")]
+    public string NormalizedQueryHint { get; set; } = string.Empty;
+
+    [JsonPropertyName("tool_calls")]
+    public List<AiEngineToolCallDto> ToolCalls { get; set; } = new();
+
+    [JsonPropertyName("clarification_options")]
+    public List<AiEngineClarificationItemDto> ClarificationOptions { get; set; } = new();
+
+    [JsonPropertyName("citations")]
+    public List<AiEngineRagCitationItemDto> Citations { get; set; } = new();
+
+    [JsonPropertyName("usage")]
+    public AiEngineUsageDto Usage { get; set; } = new();
+
+    [JsonPropertyName("injection_warning")]
+    public string? InjectionWarning { get; set; }
+}
+
+public class AiEngineClarificationItemDto
+{
+    [JsonPropertyName("label")]
+    public string Label { get; set; } = string.Empty;
+
+    [JsonPropertyName("value")]
+    public string Value { get; set; } = string.Empty;
+
+    [JsonPropertyName("metadata")]
+    public Dictionary<string, object?> Metadata { get; set; } = new();
+}
+
+public class AiEngineRagCitationItemDto
+{
+    [JsonPropertyName("source_file")]
+    public string SourceFile { get; set; } = string.Empty;
+
+    [JsonPropertyName("section")]
+    public string Section { get; set; } = string.Empty;
+
+    [JsonPropertyName("snippet")]
+    public string Snippet { get; set; } = string.Empty;
+
+    [JsonPropertyName("score")]
+    public double Score { get; set; }
+}
+
+public class AiEngineMeterRequestDto
+{
+    [JsonPropertyName("preferred_provider")]
+    public string? PreferredProvider { get; set; }
+
+    [JsonPropertyName("expected_kind")]
+    public string ExpectedKind { get; set; } = "auto";
+
+    [JsonPropertyName("language")]
+    public string Language { get; set; } = "en";
+
+    [JsonPropertyName("vehicle_hint")]
+    public string? VehicleHint { get; set; }
+
+    [JsonPropertyName("mime_type")]
+    public string MimeType { get; set; } = "image/jpeg";
+
+    [JsonPropertyName("image_base64")]
+    public string ImageBase64 { get; set; } = string.Empty;
+}
+
+public class AiEngineMeterResponseDto
+{
+    [JsonPropertyName("meter_type")]
+    public string MeterType { get; set; } = "unknown";
+
+    [JsonPropertyName("reading_value")]
+    public decimal? ReadingValue { get; set; }
+
+    [JsonPropertyName("unit")]
+    public string? Unit { get; set; }
+
+    [JsonPropertyName("confidence")]
+    public double Confidence { get; set; }
+
+    [JsonPropertyName("vehicle_hint")]
+    public string? VehicleHint { get; set; }
+
+    [JsonPropertyName("bill_amount")]
+    public decimal? BillAmount { get; set; }
+
+    [JsonPropertyName("vendor_name")]
+    public string? VendorName { get; set; }
+
+    [JsonPropertyName("bill_date")]
+    public string? BillDate { get; set; }
+
+    [JsonPropertyName("category_hint")]
+    public string? CategoryHint { get; set; }
+
+    [JsonPropertyName("detected_text")]
+    public string DetectedText { get; set; } = string.Empty;
+
+    [JsonPropertyName("warnings")]
+    public List<string> Warnings { get; set; } = new();
+
+    [JsonPropertyName("injection_detected")]
+    public bool InjectionDetected { get; set; }
+
+    [JsonPropertyName("requires_review")]
+    public bool RequiresReview { get; set; } = true;
+
+    [JsonPropertyName("usage")]
+    public AiEngineUsageDto Usage { get; set; } = new();
+}

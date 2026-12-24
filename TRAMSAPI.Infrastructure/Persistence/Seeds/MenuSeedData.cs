@@ -74,7 +74,11 @@ public static class MenuSeedData
         new(33, "Role Permissions",        "role_permissions",           2,    3,  false, [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),
         new(34, "Menus",                   "menus",                      2,    4,  true,  [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),
         new(35, "Actions",                 "actions",                    2,    5,  true,  [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),
-        new(36, "Menu Actions",            "menu_actions",               2,    6,  true,  [ViewActionId, CreateActionId, EditActionId, DeleteActionId])
+        new(36, "Menu Actions",            "menu_actions",               2,    6,  true,  [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),
+
+        // AI Assistant & Governance
+        new(37, "TRAMS AI",                "ai_assistant",               null, 13, false, [ViewActionId, CreateActionId, EditActionId, DeleteActionId]),
+        new(38, "AI Usage & Governance",   "ai_usage",                   37,   1,  false, [ViewActionId, EditActionId])
     ];
 
     public static void Seed(ModelBuilder modelBuilder)

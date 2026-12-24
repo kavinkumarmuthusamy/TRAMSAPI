@@ -49,6 +49,16 @@ public static class DependencyInjection
         services.AddScoped<ISalaryConfigService, SalaryConfigService>();
         services.AddScoped<IReportService, ReportService>();
 
+        // AI Assistant & Governance
+        services.AddScoped<IAiPermissionChecker, AiPermissionChecker>();
+        services.AddSingleton<IAiToolRegistry, AiToolRegistry>();
+        services.AddScoped<IAiReadToolExecutor, AiReadToolExecutor>();
+        services.AddScoped<IAiWritePreviewService, AiWritePreviewService>();
+        services.AddScoped<IAiWriteConfirmationService, AiWriteConfirmationService>();
+        services.AddScoped<IAiChatService, AiChatService>();
+        services.AddScoped<IAiMeterService, AiMeterService>();
+        services.AddScoped<IAiFeedbackUsageService, AiFeedbackUsageService>();
+
         return services;
     }
 }

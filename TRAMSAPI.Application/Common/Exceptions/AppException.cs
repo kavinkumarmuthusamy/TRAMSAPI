@@ -54,3 +54,15 @@ public class ValidationException : AppException
     public ValidationException(IReadOnlyList<string> errors)
         : base("One or more validation errors occurred.", 400, errors) { }
 }
+
+public class BadGatewayException : AppException
+{
+    public BadGatewayException(string message = "Upstream AI engine request failed.")
+        : base(message, 502) { }
+}
+
+public class ServiceUnavailableException : AppException
+{
+    public ServiceUnavailableException(string message = "Configured AI provider or service is unavailable.")
+        : base(message, 503) { }
+}

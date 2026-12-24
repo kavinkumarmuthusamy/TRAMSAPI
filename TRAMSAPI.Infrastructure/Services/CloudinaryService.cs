@@ -41,7 +41,8 @@ public class CloudinaryService : ICloudinaryService
         "vehicle-documents",
         "implements",
         "expenses",
-        "maintenance"
+        "maintenance",
+        "ai-uploads"
     };
 
     private static readonly HashSet<string> PrivateFolders = new(StringComparer.OrdinalIgnoreCase)
@@ -49,7 +50,8 @@ public class CloudinaryService : ICloudinaryService
         "drivers",
         "vehicle-documents",
         "expenses",
-        "maintenance"
+        "maintenance",
+        "ai-uploads"
     };
 
     private sealed class CloudinaryOperationException : AppException
