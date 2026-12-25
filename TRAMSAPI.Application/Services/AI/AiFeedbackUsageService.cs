@@ -40,6 +40,39 @@ public class AiFeedbackUsageService : IAiFeedbackUsageService
         return ServiceResult<AiFeedbackDto>.Created(Map(saved), "Feedback saved for review.");
     }
 
+    public async Task<ServiceResult<AiFeedbackDto>> CreateTrainingExampleAsync(
+        long tenantId,
+        long actorUserId,
+        bool isSystemUser,
+        IReadOnlyList<string> jwtRoles,
+        AiTrainingExampleCreateDto request,
+        CancellationToken ct = default)
+    {
+        var perms = await _permChecker.GetLivePermissionsAsync(tenantId, actorUserId, isSystemUser, jwtRoles, ct);
+        if (perms == null || (!perms.HasPermission("ai_usage", "Edit") && !perms.HasPermission("settings", "Edit")))
+        {
+            return ServiceResult<AiFeedbackDto>.Forbidden("You do not have permission to add AI training rules.");
+        }
+
+        var prompt = request.PromptExample.Trim();
+        var rule = request.GuidanceRule.Trim();
+        var saved = await _aiRepo.AddFeedbackAsync(new AiFeedback
+        {
+            TenantId = tenantId,
+            UserId = actorUserId,
+            Rating = 1,
+            UserPrompt = prompt,
+            AssistantResponse = "Admin-trained company entry rule",
+            CorrectedGuidance = rule,
+            ApprovalStatus = AiFeedbackStatus.Approved,
+            ApprovedBy = actorUserId,
+            ApprovedAt = DateTime.UtcNow,
+            CreatedAt = DateTime.UtcNow
+        }, ct);
+
+        return ServiceResult<AiFeedbackDto>.Created(Map(saved), "AI training rule saved and activated for future chats.");
+    }
+
     public async Task<ServiceResult<AiFeedbackDto>> ReviewFeedbackAsync(
         long tenantId,
         long actorUserId,

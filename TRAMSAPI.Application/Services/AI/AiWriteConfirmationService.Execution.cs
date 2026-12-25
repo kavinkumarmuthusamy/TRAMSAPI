@@ -219,6 +219,56 @@ public partial class AiWriteConfirmationService
                 return new(r.Success, r.ErrorType, r.Message, jobId, r.Data, r.Errors);
             }
 
+            case "create_job":
+            {
+                var unitInt = (int)(AiSecurityHelper.TryGetLong(args, "UnitType") ?? (long)UnitsType.Hours);
+                var statusInt = (int)(AiSecurityHelper.TryGetLong(args, "JobStatus") ?? (long)JobStatusType.Scheduled);
+                var crewUserId = AiSecurityHelper.TryGetLong(args, "CrewUserId");
+                var crewRoleId = AiSecurityHelper.TryGetLong(args, "CrewRoleId") ?? 4L;
+                var startDate = AiSecurityHelper.TryGetDateOnly(args, "JobStartDate") ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5));
+
+                var log = new UpsertJobVehicleLogRequest
+                {
+                    WorkDate = startDate,
+                    VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId") ?? 0,
+                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
+                    RateCardId = AiSecurityHelper.TryGetLong(args, "RateCardId"),
+                    StartReading = AiSecurityHelper.TryGetDecimal(args, "StartReading"),
+                    EndReading = AiSecurityHelper.TryGetDecimal(args, "EndReading"),
+                    BillingItems = new List<UpsertJobBillingItemRequest>
+                    {
+                        new()
+                        {
+                            ChargeType = ChargeType.Base_Vehicle_Charge,
+                            UnitType = Enum.IsDefined(typeof(UnitsType), unitInt) ? (UnitsType)unitInt : UnitsType.Hours,
+                            Quantity = AiSecurityHelper.TryGetDecimal(args, "Quantity") ?? 0m,
+                            RatePerUnit = AiSecurityHelper.TryGetDecimal(args, "RatePerUnit") ?? 0m,
+                            Description = AiSecurityHelper.TryGetString(args, "BillingDescription")
+                        }
+                    }
+                };
+                if (crewUserId.HasValue && crewUserId.Value > 0)
+                {
+                    log.CrewAssignments.Add(new UpsertJobCrewAssignmentRequest
+                    {
+                        UserId = crewUserId.Value,
+                        RoleId = crewRoleId
+                    });
+                }
+
+                var r = await _jobService.CreateAsync(perms.TenantId, perms.UserId, new CreateJobRequest
+                {
+                    TenantId = perms.TenantId,
+                    CustomerId = AiSecurityHelper.TryGetLong(args, "CustomerId") ?? 0,
+                    JobStartDate = startDate,
+                    WorkLocation = AiSecurityHelper.TryGetString(args, "WorkLocation"),
+                    JobStatus = Enum.IsDefined(typeof(JobStatusType), statusInt) ? (JobStatusType)statusInt : JobStatusType.Scheduled,
+                    Notes = AiSecurityHelper.TryGetString(args, "Notes"),
+                    VehicleLogs = new List<UpsertJobVehicleLogRequest> { log }
+                }, ct);
+                return new(r.Success, r.ErrorType, r.Message, r.Data?.JobId, r.Data, r.Errors);
+            }
+
             default:
                 return new(false, ServiceErrorType.Validation, $"Unsupported tool '{toolName}'.", null, null, null);
         }

@@ -14,11 +14,12 @@ public partial class AiWritePreviewService
     {
         var title = AiSecurityHelper.TryGetString(args, "title");
         var amount = AiSecurityHelper.TryGetDecimal(args, "amount");
-        var expenseDate = AiSecurityHelper.TryGetDateOnly(args, "expenseDate") ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var expenseDate = AiSecurityHelper.TryGetDateOnly(args, "expenseDate") ?? IstToday();
         var paymentMode = AiSecurityHelper.TryGetString(args, "paymentMode") ?? "Cash";
         var categoryId = AiSecurityHelper.TryGetLong(args, "expenseCategoryId");
-        var vehicleId = AiSecurityHelper.TryGetLong(args, "vehicleId");
-        var vehicleNumber = AiSecurityHelper.TryGetString(args, "vehicleNumber");
+        var categoryNameArg = AiSecurityHelper.TryGetString(args, "categoryName");
+        var vehicleIdArg = AiSecurityHelper.TryGetLong(args, "vehicleId");
+        var vehicleNumberArg = AiSecurityHelper.TryGetString(args, "vehicleNumber");
         var vendorName = AiSecurityHelper.TryGetString(args, "vendorName");
         var billNumber = AiSecurityHelper.TryGetString(args, "billNumber");
         var description = AiSecurityHelper.TryGetString(args, "description");
@@ -26,33 +27,45 @@ public partial class AiWritePreviewService
         if (string.IsNullOrWhiteSpace(title) || amount == null || amount <= 0)
             return new AiWritePreviewOutcome(false, false, false, "Creating an expense requires a valid title and amount > 0.", null, new());
 
-        if (!categoryId.HasValue)
+        var cats = await _expenseCategoryService.GetAllAsync(new ExpenseCategoryFilterDto { TenantId = permissions.TenantId, IsActive = true, PageSize = 50 });
+        var catItems = cats.Data?.Items ?? Array.Empty<ExpenseCategoryDto>();
+        ExpenseCategoryDto? resolvedCat = categoryId.HasValue
+            ? catItems.FirstOrDefault(c => c.ExpenseCategoryId == categoryId.Value)
+            : null;
+
+        if (resolvedCat == null && !string.IsNullOrWhiteSpace(categoryNameArg))
         {
-            var cats = await _expenseCategoryService.GetAllAsync(new ExpenseCategoryFilterDto { TenantId = permissions.TenantId, IsActive = true, PageSize = 50 });
-            var firstCat = cats.Data?.Items.FirstOrDefault(c => title.Contains(c.CategoryName, StringComparison.OrdinalIgnoreCase))
-                           ?? cats.Data?.Items.FirstOrDefault();
-            categoryId = firstCat?.ExpenseCategoryId;
+            var catMatches = catItems.Where(c => c.CategoryName.Contains(categoryNameArg, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (catMatches.Count > 1)
+            {
+                return new AiWritePreviewOutcome(false, false, true, "Multiple expense categories matched. Pick one:", null,
+                    catMatches.Select(c => new AiClarificationOptionDto { Label = c.CategoryName, Value = $"Use expenseCategoryId {c.ExpenseCategoryId} ({c.CategoryName})" }).ToList());
+            }
+            resolvedCat = catMatches.FirstOrDefault();
         }
 
-        if (!categoryId.HasValue)
+        if (resolvedCat == null)
+        {
+            var isFuelKeyword = title.Contains("diesel", StringComparison.OrdinalIgnoreCase)
+                                || title.Contains("petrol", StringComparison.OrdinalIgnoreCase)
+                                || title.Contains("fuel", StringComparison.OrdinalIgnoreCase);
+            resolvedCat = catItems.FirstOrDefault(c => title.Contains(c.CategoryName, StringComparison.OrdinalIgnoreCase))
+                          ?? (isFuelKeyword ? catItems.FirstOrDefault(c => c.CategoryName.Contains("fuel", StringComparison.OrdinalIgnoreCase) || c.CategoryName.Contains("diesel", StringComparison.OrdinalIgnoreCase)) : null)
+                          ?? catItems.FirstOrDefault();
+        }
+
+        if (resolvedCat == null)
             return new AiWritePreviewOutcome(false, false, false, "No active expense category found in your organization.", null, new());
 
-        if (!vehicleId.HasValue && !string.IsNullOrWhiteSpace(vehicleNumber))
-        {
-            var vehLookup = await _vehicleService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, Search = vehicleNumber, PageSize = 5 });
-            var matches = vehLookup.Data?.Items ?? Array.Empty<VehicleResponseDto>();
-            if (matches.Count > 1)
-            {
-                return new AiWritePreviewOutcome(false, false, true, "Multiple vehicles matched that number. Pick one:", null,
-                    matches.Select(v => new AiClarificationOptionDto { Label = $"{v.VehicleNumber} ({v.ModelName ?? v.TypeName})", Value = $"Use vehicleId {v.VehicleId} ({v.VehicleNumber})" }).ToList());
-            }
-            vehicleId = matches.FirstOrDefault()?.VehicleId;
-        }
+        var (vehicleId, resolvedVehicleNumber, vehIssue) = await ResolveVehicleAsync(
+            permissions.TenantId, vehicleIdArg, vehicleNumberArg, $"Create expense '{title}' ₹{amount.Value:0.##}", ct);
+        if (vehIssue != null)
+            return vehIssue;
 
         var isForVehicle = vehicleId.HasValue;
         var payload = new
         {
-            ExpenseCategoryId = categoryId.Value,
+            ExpenseCategoryId = resolvedCat.ExpenseCategoryId,
             IsForVehicle = isForVehicle,
             VehicleId = vehicleId,
             ExpenseDate = expenseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -67,14 +80,20 @@ public partial class AiWritePreviewService
         var changes = new List<AiFieldDiffDto>
         {
             new() { Field = "Title", Before = "-", After = title },
+            new() { Field = "Category", Before = "-", After = resolvedCat.CategoryName },
             new() { Field = "Amount", Before = "-", After = $"₹{amount.Value:N2}" },
             new() { Field = "Date", Before = "-", After = expenseDate.ToString("yyyy-MM-dd") },
             new() { Field = "Payment Mode", Before = "-", After = paymentMode }
         };
+        if (!string.IsNullOrWhiteSpace(resolvedVehicleNumber))
+            changes.Add(new() { Field = "Vehicle", Before = "-", After = resolvedVehicleNumber });
+        if (!string.IsNullOrWhiteSpace(vendorName))
+            changes.Add(new() { Field = "Vendor", Before = "-", After = vendorName });
 
+        var summarySuffix = string.IsNullOrWhiteSpace(resolvedVehicleNumber) ? string.Empty : $" for {resolvedVehicleNumber}";
         return await PersistProposalAsync(
             permissions, convId, tool, "Expense", null, title,
-            $"Create new expense '{title}' for ₹{amount.Value:N2} on {expenseDate:yyyy-MM-dd}", payload, changes, ct);
+            $"Create new expense '{title}' ({resolvedCat.CategoryName}) for ₹{amount.Value:N2}{summarySuffix} on {expenseDate:yyyy-MM-dd}", payload, changes, ct);
     }
 
     private async Task<AiWritePreviewOutcome> PrepareUpdateOrDeleteExpenseAsync(
@@ -183,29 +202,19 @@ public partial class AiWritePreviewService
     private async Task<AiWritePreviewOutcome> PrepareVehicleMeterAsync(
         AiPermissionSnapshot permissions, long convId, AiToolDescriptor tool, Dictionary<string, object?> args, CancellationToken ct)
     {
-        var vehicleId = AiSecurityHelper.TryGetLong(args, "vehicleId");
+        var vehicleIdArg = AiSecurityHelper.TryGetLong(args, "vehicleId");
         var vehicleNum = AiSecurityHelper.TryGetString(args, "vehicleNumber");
         var readingVal = AiSecurityHelper.TryGetDecimal(args, "readingValue");
 
         if (readingVal == null || readingVal < 0)
             return new AiWritePreviewOutcome(false, false, false, "A non-negative meter reading value is required.", null, new());
 
-        if (!vehicleId.HasValue || vehicleId.Value <= 0)
-        {
-            if (string.IsNullOrWhiteSpace(vehicleNum))
-                return new AiWritePreviewOutcome(false, false, true, "Which vehicle should this meter reading be applied to?", null, new());
-
-            var search = await _vehicleService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, Search = vehicleNum, PageSize = 5 });
-            var matches = search.Data?.Items ?? Array.Empty<VehicleResponseDto>();
-            if (matches.Count == 0)
-                return new AiWritePreviewOutcome(false, false, false, $"No vehicle found matching '{vehicleNum}'.", null, new());
-            if (matches.Count > 1)
-            {
-                return new AiWritePreviewOutcome(false, false, true, "Multiple vehicles matched. Select the exact vehicle:", null,
-                    matches.Select(v => new AiClarificationOptionDto { Label = $"{v.VehicleNumber} ({v.ModelName ?? v.TypeName})", Value = $"Update vehicle #{v.VehicleId} ({v.VehicleNumber}) reading to {readingVal}" }).ToList());
-            }
-            vehicleId = matches[0].VehicleId;
-        }
+        var (vehicleId, _, vehIssue) = await ResolveVehicleAsync(
+            permissions.TenantId, vehicleIdArg, vehicleNum, $"Update meter reading to {readingVal.Value:0.##}", ct);
+        if (vehIssue != null)
+            return vehIssue;
+        if (!vehicleId.HasValue)
+            return new AiWritePreviewOutcome(false, false, true, "Which vehicle should this meter reading be applied to?", null, new());
 
         var vehRes = await _vehicleService.GetByIdAsync(vehicleId.Value, permissions.TenantId);
         if (!vehRes.Success || vehRes.Data == null)
@@ -227,35 +236,47 @@ public partial class AiWritePreviewService
     private async Task<AiWritePreviewOutcome> PrepareCreateMaintenanceAsync(
         AiPermissionSnapshot permissions, long convId, AiToolDescriptor tool, Dictionary<string, object?> args, CancellationToken ct)
     {
-        var vehicleId = AiSecurityHelper.TryGetLong(args, "vehicleId");
+        var vehicleIdArg = AiSecurityHelper.TryGetLong(args, "vehicleId");
         var vehicleNum = AiSecurityHelper.TryGetString(args, "vehicleNumber");
         var maintTypeId = AiSecurityHelper.TryGetLong(args, "maintenanceTypeId");
-        var serviceDate = AiSecurityHelper.TryGetDateOnly(args, "serviceDate") ?? DateOnly.FromDateTime(DateTime.UtcNow);
+        var maintTypeName = AiSecurityHelper.TryGetString(args, "maintenanceTypeName");
+        var serviceDate = AiSecurityHelper.TryGetDateOnly(args, "serviceDate") ?? IstToday();
         var serviceReading = AiSecurityHelper.TryGetDecimal(args, "serviceReading");
         var nextReading = AiSecurityHelper.TryGetDecimal(args, "nextServiceReading");
         var providerName = AiSecurityHelper.TryGetString(args, "serviceProviderName");
         var desc = AiSecurityHelper.TryGetString(args, "description");
 
-        if (!vehicleId.HasValue && !string.IsNullOrWhiteSpace(vehicleNum))
-        {
-            var search = await _vehicleService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, Search = vehicleNum, PageSize = 5 });
-            vehicleId = search.Data?.Items.FirstOrDefault()?.VehicleId;
-        }
+        var (vehicleId, resolvedVehicleNum, vehIssue) = await ResolveVehicleAsync(
+            permissions.TenantId, vehicleIdArg, vehicleNum, $"Log maintenance on {serviceDate:yyyy-MM-dd}", ct);
+        if (vehIssue != null)
+            return vehIssue;
         if (!vehicleId.HasValue)
             return new AiWritePreviewOutcome(false, false, true, "Specify which vehicle this maintenance reading belongs to.", null, new());
 
-        if (!maintTypeId.HasValue)
+        var typesRes = await _maintenanceTypeService.GetAllAsync(permissions.TenantId, true, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 50 }, ct);
+        var typeItems = typesRes.Data?.Items ?? Array.Empty<DTOs.MaintenanceTypes.MaintenanceTypeDto>();
+        var matchedType = maintTypeId.HasValue
+            ? typeItems.FirstOrDefault(t => t.MaintenanceTypeId == maintTypeId.Value)
+            : null;
+
+        if (matchedType == null && !string.IsNullOrWhiteSpace(maintTypeName))
         {
-            var types = await _maintenanceTypeService.GetAllAsync(permissions.TenantId, true, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 20 }, ct);
-            maintTypeId = types.Data?.Items.FirstOrDefault()?.MaintenanceTypeId;
+            var typeMatches = typeItems.Where(t => t.MaintenanceName.Contains(maintTypeName, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (typeMatches.Count > 1)
+            {
+                return new AiWritePreviewOutcome(false, false, true, "Multiple maintenance types matched. Pick one:", null,
+                    typeMatches.Select(t => new AiClarificationOptionDto { Label = t.MaintenanceName, Value = $"Use maintenanceTypeId {t.MaintenanceTypeId} ({t.MaintenanceName})" }).ToList());
+            }
+            matchedType = typeMatches.FirstOrDefault();
         }
-        if (!maintTypeId.HasValue)
+        matchedType ??= typeItems.FirstOrDefault();
+        if (matchedType == null)
             return new AiWritePreviewOutcome(false, false, false, "No active maintenance type found.", null, new());
 
         var payload = new
         {
             VehicleId = vehicleId.Value,
-            MaintenanceTypeId = maintTypeId.Value,
+            MaintenanceTypeId = matchedType.MaintenanceTypeId,
             ServiceDate = serviceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ServiceReading = serviceReading,
             NextServiceReading = nextReading,
@@ -263,16 +284,22 @@ public partial class AiWritePreviewService
             Description = desc
         };
 
+        var vehLabel = resolvedVehicleNum ?? $"Vehicle #{vehicleId.Value}";
         var changes = new List<AiFieldDiffDto>
         {
-            new() { Field = "Vehicle ID", Before = "-", After = $"#{vehicleId.Value}" },
+            new() { Field = "Vehicle", Before = "-", After = vehLabel },
+            new() { Field = "Maintenance Type", Before = "-", After = matchedType.MaintenanceName },
             new() { Field = "Service Date", Before = "-", After = serviceDate.ToString("yyyy-MM-dd") },
             new() { Field = "Service Reading", Before = "-", After = serviceReading?.ToString("0.##") ?? "-" }
         };
+        if (nextReading.HasValue)
+            changes.Add(new() { Field = "Next Due Reading", Before = "-", After = nextReading.Value.ToString("0.##") });
+        if (!string.IsNullOrWhiteSpace(providerName))
+            changes.Add(new() { Field = "Service Provider", Before = "-", After = providerName });
 
         return await PersistProposalAsync(
-            permissions, convId, tool, "VehicleMaintenanceRecord", null, $"Service on Vehicle #{vehicleId.Value}",
-            $"Log maintenance record for Vehicle #{vehicleId.Value} on {serviceDate:yyyy-MM-dd} (Reading: {serviceReading?.ToString("0.##") ?? "-"})",
+            permissions, convId, tool, "VehicleMaintenanceRecord", null, $"{vehLabel} - {matchedType.MaintenanceName}",
+            $"Log {matchedType.MaintenanceName} for {vehLabel} on {serviceDate:yyyy-MM-dd} (Reading: {serviceReading?.ToString("0.##") ?? "-"})",
             payload, changes, ct);
     }
 }

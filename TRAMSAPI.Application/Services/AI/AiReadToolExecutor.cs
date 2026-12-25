@@ -20,6 +20,7 @@ public class AiReadToolExecutor : IAiReadToolExecutor
     private readonly IJobPaymentService _paymentService;
     private readonly IAmountTallyService _tallyService;
     private readonly IVehicleMaintenanceRecordService _maintenanceService;
+    private readonly IMaintenanceTypeService _maintenanceTypeService;
     private readonly IReportService _reportService;
     private readonly IAiToolRegistry _toolRegistry;
 
@@ -33,6 +34,7 @@ public class AiReadToolExecutor : IAiReadToolExecutor
         IJobPaymentService paymentService,
         IAmountTallyService tallyService,
         IVehicleMaintenanceRecordService maintenanceService,
+        IMaintenanceTypeService maintenanceTypeService,
         IReportService reportService,
         IAiToolRegistry toolRegistry)
     {
@@ -45,6 +47,7 @@ public class AiReadToolExecutor : IAiReadToolExecutor
         _paymentService = paymentService;
         _tallyService = tallyService;
         _maintenanceService = maintenanceService;
+        _maintenanceTypeService = maintenanceTypeService;
         _reportService = reportService;
         _toolRegistry = toolRegistry;
     }
@@ -157,6 +160,30 @@ public class AiReadToolExecutor : IAiReadToolExecutor
                     Search = query,
                     PageNumber = 1,
                     PageSize = 15
+                }, ct);
+                return WrapServiceResult(res);
+            }
+
+            case "search_customers":
+            {
+                var res = await _jobService.GetCustomersAsync(tenantId, new PaginationFilterDto
+                {
+                    TenantId = tenantId,
+                    Search = query,
+                    PageNumber = 1,
+                    PageSize = 15
+                }, ct);
+                return WrapServiceResult(res);
+            }
+
+            case "search_maintenance_types":
+            {
+                var res = await _maintenanceTypeService.GetAllAsync(tenantId, true, new PaginationFilterDto
+                {
+                    TenantId = tenantId,
+                    Search = query,
+                    PageNumber = 1,
+                    PageSize = 25
                 }, ct);
                 return WrapServiceResult(res);
             }

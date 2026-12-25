@@ -19,6 +19,14 @@ internal static class ExecutionStrategyExtensions
         Func<CancellationToken, Task<TResult>> operation,
         CancellationToken ct = default)
     {
+        if (!context.Database.IsRelational())
+        {
+            var nonRelResult = await operation(ct);
+            if (context is ApplicationDbContext nonRelAppDb)
+                nonRelAppDb.FlushDeferredTransactionAudits();
+            return nonRelResult;
+        }
+
         // Participate in an existing ambient transaction via a PostgreSQL savepoint when nested.
         if (context.Database.CurrentTransaction != null)
         {

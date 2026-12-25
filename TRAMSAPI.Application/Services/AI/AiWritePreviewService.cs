@@ -94,6 +94,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "delete_expense" => await PrepareUpdateOrDeleteExpenseAsync(permissions, conversationId, tool, arguments, isDelete: true, ct),
             "update_vehicle_meter_reading" => await PrepareVehicleMeterAsync(permissions, conversationId, tool, arguments, ct),
             "create_maintenance_reading" => await PrepareCreateMaintenanceAsync(permissions, conversationId, tool, arguments, ct),
+            "create_job" => await PrepareCreateJobAsync(permissions, conversationId, tool, arguments, ct),
             "record_job_payment" => await PrepareRecordJobPaymentAsync(permissions, conversationId, tool, arguments, ct),
             "settle_crew_payout" => await PrepareCrewPayoutAsync(permissions, conversationId, tool, arguments, ct),
             "update_job_status" => await PrepareUpdateJobStatusAsync(permissions, conversationId, tool, arguments, ct),
@@ -188,5 +189,45 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         };
 
         return new AiWritePreviewOutcome(true, false, false, null, dto, new());
+    }
+
+    private static DateOnly IstToday() => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5));
+
+    private async Task<(long? VehicleId, string? VehicleNumber, AiWritePreviewOutcome? ErrorOrClarification)> ResolveVehicleAsync(
+        long tenantId,
+        long? vehicleId,
+        string? vehicleNumber,
+        string actionContext,
+        CancellationToken ct)
+    {
+        if (vehicleId.HasValue && vehicleId.Value > 0)
+        {
+            var byId = await _vehicleService.GetByIdAsync(vehicleId.Value, tenantId);
+            if (!byId.Success || byId.Data == null)
+                return (null, null, new AiWritePreviewOutcome(false, false, false, $"Vehicle #{vehicleId.Value} was not found.", null, new()));
+            return (vehicleId.Value, byId.Data.VehicleNumber, null);
+        }
+
+        if (string.IsNullOrWhiteSpace(vehicleNumber))
+            return (null, null, null);
+
+        var search = await _vehicleService.GetAllAsync(
+            tenantId,
+            new DTOs.Common.PaginationFilterDto { TenantId = tenantId, Search = vehicleNumber, PageSize = 5 });
+        var matches = search.Data?.Items ?? Array.Empty<VehicleResponseDto>();
+        if (matches.Count == 0)
+            return (null, null, new AiWritePreviewOutcome(false, false, false, $"No vehicle found matching '{vehicleNumber}'.", null, new()));
+
+        if (matches.Count > 1)
+        {
+            var opts = matches.Select(v => new AiClarificationOptionDto
+            {
+                Label = $"{v.VehicleNumber} ({v.ModelName ?? v.TypeName})",
+                Value = $"{actionContext} using vehicleId {v.VehicleId} ({v.VehicleNumber})"
+            }).ToList();
+            return (null, null, new AiWritePreviewOutcome(false, false, true, "Multiple vehicles matched. Select the exact vehicle:", null, opts));
+        }
+
+        return (matches[0].VehicleId, matches[0].VehicleNumber, null);
     }
 }

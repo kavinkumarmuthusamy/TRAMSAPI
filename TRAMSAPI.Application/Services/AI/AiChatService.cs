@@ -53,7 +53,7 @@ public class AiChatService : BaseService, IAiChatService
             Logger.LogWarning(ex, "TRAMSAI provider status fetch failed.");
             return ServiceResult<IReadOnlyList<AiProviderInfoDto>>.Ok(new List<AiProviderInfoDto>
             {
-                new() { ProviderKey = "gemini", DisplayName = "Google Gemini", ModelName = "gemini-2.5-flash", Enabled = false, SupportsVision = true, SupportsTools = true, Reason = "TRAMSAI Python engine is not reachable." }
+                new() { ProviderKey = "gemini", DisplayName = "Google Gemini", ModelName = "gemini-3.5-flash-lite", Enabled = false, SupportsVision = true, SupportsTools = true, Reason = "TRAMSAI Python engine is not reachable." }
             });
         }
     }
@@ -171,7 +171,7 @@ public class AiChatService : BaseService, IAiChatService
             }
 
             var permittedTools = _toolRegistry.GetPermittedEngineTools(perms, out var deniedCapabilities);
-            var approvedHints = await _aiRepo.GetApprovedFeedbackHintsAsync(tenantId, 6, ct);
+            var approvedHints = await _aiRepo.GetApprovedFeedbackHintsAsync(tenantId, 12, ct);
             var refDate = DateTime.UtcNow.AddHours(5.5).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             var engineRequest = new AiEngineChatTurnRequestDto
@@ -189,11 +189,13 @@ public class AiChatService : BaseService, IAiChatService
                 ToolRoundOutputs = new List<AiEngineToolOutputDto>(),
                 MediaContext = mediaContext,
                 ApprovedFeedbackHints = approvedHints.ToList(),
-                UseRag = request.UseRag
+                UseRag = request.UseRag,
+                AllowFailover = request.AllowFailover
             };
 
             AiEngineChatTurnResponseDto? lastEngineResp = null;
             AiActionProposalDto? proposedAction = null;
+            var fallbackNotices = new List<string>();
             var totalPromptTokens = 0;
             var totalCompletionTokens = 0;
             var totalCostUsd = 0m;
@@ -202,6 +204,29 @@ public class AiChatService : BaseService, IAiChatService
             for (var hop = 0; hop < _maxToolHops; hop++)
             {
                 lastEngineResp = await _engineClient.RunChatTurnAsync(engineRequest, ct);
+
+                if (!string.IsNullOrWhiteSpace(lastEngineResp.FallbackNotice))
+                {
+                    fallbackNotices.Add(lastEngineResp.FallbackNotice);
+                    // Pin subsequent hops in this turn to the healthy provider that answered
+                    engineRequest.PreferredProvider = lastEngineResp.Usage.ProviderKey;
+
+                    await _aiRepo.AddAuditLogAsync(new AiAuditLog
+                    {
+                        TenantId = tenantId,
+                        UserId = userId,
+                        ConversationId = conversation.ConversationId,
+                        EventType = "ProviderFailover",
+                        ToolName = string.Empty,
+                        MenuKey = "ai_assistant",
+                        RequiredAction = "View",
+                        Outcome = $"SwitchedTo:{lastEngineResp.Usage.ProviderKey}",
+                        Detail = lastEngineResp.FallbackNotice.Length > 480
+                            ? lastEngineResp.FallbackNotice[..480]
+                            : lastEngineResp.FallbackNotice,
+                        CreatedAt = DateTime.UtcNow
+                    }, ct);
+                }
 
                 totalPromptTokens += lastEngineResp.Usage.PromptTokens;
                 totalCompletionTokens += lastEngineResp.Usage.CompletionTokens;
@@ -355,7 +380,8 @@ public class AiChatService : BaseService, IAiChatService
                     EstimatedCostUsd = totalCostUsd,
                     LatencyMs = totalLatencyMs
                 },
-                InjectionWarning = lastEngineResp.InjectionWarning
+                InjectionWarning = lastEngineResp.InjectionWarning,
+                FallbackNotice = fallbackNotices.Count > 0 ? string.Join(" ", fallbackNotices.Distinct()) : null
             });
         }, "processing AI chat request", ct);
 }

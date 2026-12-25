@@ -70,6 +70,16 @@ public class AiToolRegistry : IAiToolRegistry
             false, false, "drivers", "View",
             Schema(new() { ["query"] = Prop("string", "Optional driver name or license") })),
 
+        new("search_customers",
+            "Search active customers / clients in the organization to resolve customerId before creating a job or checking jobs.",
+            false, false, "jobs", "View",
+            Schema(new() { ["query"] = Prop("string", "Optional customer name or phone number") })),
+
+        new("search_maintenance_types",
+            "List active vehicle maintenance service types (e.g. Oil Change, Full Service) to resolve maintenanceTypeId.",
+            false, false, "maintenance", "View",
+            Schema(new() { ["query"] = Prop("string", "Optional service type name filter") })),
+
         new("search_jobs",
             "Search rental job orders by key, date range, location, or customer.",
             false, false, "jobs", "View",
@@ -123,21 +133,22 @@ public class AiToolRegistry : IAiToolRegistry
 
         // ── Write Tools (Always produce Preview + Confirmation Token; never save silently) ──
         new("create_expense",
-            "Propose creating a new expense record (requires user confirmation before saving).",
+            "Propose creating a new expense entry record (requires user confirmation before saving).",
             true, false, "expenses", "Create",
             Schema(new()
             {
                 ["title"] = Prop("string", "Short expense title e.g. 'Diesel - IndianOil'"),
                 ["amount"] = Prop("number", "Expense amount in INR (> 0)"),
-                ["expenseDate"] = Prop("string", "Expense date YYYY-MM-DD"),
+                ["expenseDate"] = Prop("string", "Expense date YYYY-MM-DD (defaults to today IST if omitted)"),
                 ["paymentMode"] = Prop("string", "Cash, UPI, Bank Transfer, Card, or Credit"),
                 ["expenseCategoryId"] = Prop("integer", "Category ID from search_expense_categories"),
+                ["categoryName"] = Prop("string", "Optional category name e.g. Fuel, Toll, Repair to auto-resolve category"),
                 ["vehicleId"] = Prop("integer", "Optional vehicle ID"),
                 ["vehicleNumber"] = Prop("string", "Optional vehicle number to resolve if vehicleId omitted"),
                 ["vendorName"] = Prop("string", "Optional vendor name"),
                 ["billNumber"] = Prop("string", "Optional bill number"),
                 ["description"] = Prop("string", "Optional notes")
-            }, "title", "amount", "expenseDate")),
+            }, "title", "amount")),
 
         new("update_expense",
             "Propose updating an existing expense record (shows old vs new values and requires confirmation).",
@@ -183,12 +194,37 @@ public class AiToolRegistry : IAiToolRegistry
                 ["vehicleId"] = Prop("integer", "Vehicle ID"),
                 ["vehicleNumber"] = Prop("string", "Optional vehicle registration number"),
                 ["maintenanceTypeId"] = Prop("integer", "Maintenance type ID"),
-                ["serviceDate"] = Prop("string", "YYYY-MM-DD service date"),
+                ["maintenanceTypeName"] = Prop("string", "Optional service type name e.g. Oil Change, Service"),
+                ["serviceDate"] = Prop("string", "YYYY-MM-DD service date (defaults to today IST)"),
                 ["serviceReading"] = Prop("number", "Current odometer/hour reading"),
                 ["nextServiceReading"] = Prop("number", "Optional next due reading"),
                 ["serviceProviderName"] = Prop("string", "Optional workshop/provider name"),
                 ["description"] = Prop("string", "Optional notes")
             }, "serviceDate")),
+
+        new("create_job",
+            "Propose creating a new rental job order entry with billing & optional crew/implement (requires confirmation).",
+            true, false, "jobs", "Create",
+            Schema(new()
+            {
+                ["customerId"] = Prop("integer", "Customer ID from search_customers"),
+                ["customerName"] = Prop("string", "Customer name if customerId not known"),
+                ["vehicleId"] = Prop("integer", "Vehicle ID from search_vehicles"),
+                ["vehicleNumber"] = Prop("string", "Vehicle registration number if vehicleId not known"),
+                ["jobStartDate"] = Prop("string", "YYYY-MM-DD start date (defaults to today IST)"),
+                ["workLocation"] = Prop("string", "Optional farm/site location"),
+                ["unitType"] = Prop("string", "Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed"),
+                ["quantity"] = Prop("number", "Worked units/quantity (> 0)"),
+                ["ratePerUnit"] = Prop("number", "Rate in INR per unit (auto-resolved from rate card if omitted and available)"),
+                ["implementAssetId"] = Prop("integer", "Optional implement asset ID"),
+                ["implementName"] = Prop("string", "Optional implement name/code if vehicle requires implement"),
+                ["crewUserId"] = Prop("integer", "Optional driver/crew user ID"),
+                ["crewName"] = Prop("string", "Optional driver/crew name"),
+                ["startReading"] = Prop("number", "Optional start meter reading"),
+                ["endReading"] = Prop("number", "Optional end meter reading"),
+                ["jobStatus"] = Prop("string", "Scheduled, In_Progress, or Completed (default Scheduled)"),
+                ["notes"] = Prop("string", "Optional notes")
+            })),
 
         new("record_job_payment",
             "Propose recording a customer payment against a rental job (requires confirmation).",
@@ -197,6 +233,7 @@ public class AiToolRegistry : IAiToolRegistry
             {
                 ["jobId"] = Prop("integer", "Job ID"),
                 ["jobKey"] = Prop("string", "Job key e.g. JOB-0005"),
+                ["customerName"] = Prop("string", "Optional customer name to find matching job if jobKey omitted"),
                 ["collectedAmount"] = Prop("number", "Collected INR amount"),
                 ["discount"] = Prop("number", "Optional discount"),
                 ["paymentType"] = Prop("string", "Cash, UPI, Bank Transfer, etc."),
@@ -204,16 +241,17 @@ public class AiToolRegistry : IAiToolRegistry
             }, "collectedAmount")),
 
         new("settle_crew_payout",
-            "Propose recording a crew wage payout / amount tally entry (requires confirmation).",
+            "Propose recording a crew wage/bata payout entry (requires confirmation).",
             true, false, "financials", "Create",
             Schema(new()
             {
-                ["userId"] = Prop("integer", "Crew/driver user ID"),
+                ["userId"] = Prop("integer", "Crew/driver user ID (or pass crewName)"),
+                ["crewName"] = Prop("string", "Driver or crew member name if userId not yet known"),
                 ["jobCrewId"] = Prop("integer", "Optional unsettled crew assignment ID"),
                 ["amount"] = Prop("number", "Amount in INR"),
                 ["incentive"] = Prop("number", "Optional incentive/bata"),
                 ["transactionType"] = Prop("string", "Salary, Bonus, Withdrawal, or Fine")
-            }, "userId", "amount")),
+            }, "amount")),
 
         new("update_job_status",
             "Propose changing a rental job order's status (requires confirmation).",

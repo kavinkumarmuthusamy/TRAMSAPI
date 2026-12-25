@@ -31,6 +31,8 @@ public class AiChatRequestDto
     public long? MediaAssetId { get; set; }
 
     public bool UseRag { get; set; } = true;
+
+    public bool? AllowFailover { get; set; }
 }
 
 public class AiClarificationOptionDto
@@ -91,6 +93,7 @@ public class AiChatResponseDto
     public List<AiRagCitationDto> Citations { get; set; } = new();
     public AiUsageSummaryItemDto? Usage { get; set; }
     public string? InjectionWarning { get; set; }
+    public string? FallbackNotice { get; set; }
 }
 
 public class ConfirmAiActionRequestDto

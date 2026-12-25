@@ -22,6 +22,81 @@ public partial class OperationsRepository
             return new Dictionary<long, IReadOnlyList<JobVehicleLogDto>>();
 
         var jobIdArray = jobIds.Distinct().ToArray();
+
+        if (!_context.Database.IsRelational())
+        {
+            var inMemLogs = await _context.JobVehicleLogs
+                .AsNoTracking()
+                .Where(l => l.TenantId == tenantId && jobIdArray.Contains(l.JobId))
+                .OrderBy(l => l.WorkDate)
+                .ThenBy(l => l.JobVehicleLogId)
+                .Select(l => new JobVehicleLogDto
+                {
+                    JobVehicleLogId = l.JobVehicleLogId,
+                    TenantId = l.TenantId,
+                    JobId = l.JobId,
+                    WorkDate = l.WorkDate,
+                    VehicleId = l.VehicleId,
+                    VehicleNumber = l.Vehicle != null ? l.Vehicle.VehicleNumber : null,
+                    ImplementAssetId = l.ImplementAssetId,
+                    ImplementCode = l.ImplementAsset != null ? l.ImplementAsset.ImplementCode : null,
+                    ImplementName = l.ImplementAsset != null ? l.ImplementAsset.Name : null,
+                    RateCardId = l.RateCardId,
+                    RateCardName = l.RateCard != null ? l.RateCard.RateCardName : null,
+                    StartReading = l.StartReading,
+                    EndReading = l.EndReading,
+                    StartTime = l.StartTime,
+                    EndTime = l.EndTime,
+                    LineTotalAmount = l.LineTotalAmount,
+                    Remarks = l.Remarks,
+                    CreatedAt = l.CreatedAt,
+                    BillingItems = l.BillingItems.Select(b => new JobBillingItemDto
+                    {
+                        JobBillingItemId = b.JobBillingItemId,
+                        TenantId = b.TenantId,
+                        JobVehicleLogId = b.JobVehicleLogId,
+                        ChargeType = b.ChargeType,
+                        UnitType = b.UnitType,
+                        Quantity = b.Quantity,
+                        RatePerUnit = b.RatePerUnit,
+                        Amount = b.Amount,
+                        Description = b.Description
+                    }).ToList(),
+                    WaitingCharges = l.AdditionalJobs.Select(w => new JobWaitingChargeDto
+                    {
+                        WaitingId = w.WaitingId,
+                        TenantId = w.TenantId,
+                        JobId = w.JobId,
+                        JobVehicleLogId = w.JobVehicleLogId,
+                        WaitingStartTime = w.WaitingStartTime,
+                        WaitingEndTime = w.WaitingEndTime,
+                        Amount = w.Amount,
+                        Reason = w.Reason,
+                        CreatedAt = w.CreatedAt
+                    }).ToList(),
+                    CrewAssignments = l.CrewAssignments.Select(c => new JobCrewAssignmentDto
+                    {
+                        JobCrewId = c.JobCrewId,
+                        TenantId = c.TenantId,
+                        JobVehicleLogId = c.JobVehicleLogId,
+                        UserId = c.UserId,
+                        UserName = c.User != null ? c.User.Name : null,
+                        RoleId = c.RoleId,
+                        RoleName = c.Role != null ? c.Role.RoleName : null,
+                        SalaryConfigId = c.SalaryConfigId,
+                        EarnedAmount = c.EarnedAmount,
+                        BataAllowance = c.BataAllowance,
+                        IsSettled = c.IsSettled,
+                        CreatedAt = c.CreatedAt
+                    }).ToList()
+                })
+                .ToListAsync(ct);
+
+            return inMemLogs
+                .GroupBy(l => l.JobId)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<JobVehicleLogDto>)g.ToList());
+        }
+
         var logs = new List<JobVehicleLogDto>();
         var billingByLog = new Dictionary<long, List<JobBillingItemDto>>();
         var waitingByLog = new Dictionary<long, List<JobWaitingChargeDto>>();

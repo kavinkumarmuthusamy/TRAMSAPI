@@ -56,6 +56,17 @@ public interface IAiEngineClient
     Task<IReadOnlyList<AiProviderInfoDto>> GetProvidersAsync(CancellationToken ct = default);
     Task<AiEngineChatTurnResponseDto> RunChatTurnAsync(AiEngineChatTurnRequestDto request, CancellationToken ct = default);
     Task<AiEngineMeterResponseDto> ExtractMeterAsync(AiEngineMeterRequestDto request, CancellationToken ct = default);
+    Task<AiKeepAliveStatusDto> CheckHealthAndWakeAsync(bool probeProvider = false, CancellationToken ct = default);
+}
+
+public interface IAiKeepAliveMonitor
+{
+    bool IsEnabled { get; }
+    int IntervalMinutes { get; }
+    bool ProbeProviderOnSchedule { get; }
+    AiKeepAliveStatusDto GetSnapshot();
+    Task<AiKeepAliveStatusDto> CheckNowAsync(bool probeProvider = false, string triggerSource = "Manual", CancellationToken ct = default);
+    Task<AiKeepAliveStatusDto> TriggerPublicWakeIfStaleAsync(CancellationToken ct = default);
 }
 
 public interface IAiRepository
@@ -183,6 +194,7 @@ public interface IAiMeterService
 public interface IAiFeedbackUsageService
 {
     Task<ServiceResult<AiFeedbackDto>> SubmitFeedbackAsync(long tenantId, long userId, AiFeedbackCreateDto request, CancellationToken ct = default);
+    Task<ServiceResult<AiFeedbackDto>> CreateTrainingExampleAsync(long tenantId, long actorUserId, bool isSystemUser, IReadOnlyList<string> jwtRoles, AiTrainingExampleCreateDto request, CancellationToken ct = default);
     Task<ServiceResult<AiFeedbackDto>> ReviewFeedbackAsync(long tenantId, long actorUserId, bool isSystemUser, IReadOnlyList<string> jwtRoles, long feedbackId, bool approve, CancellationToken ct = default);
     Task<ServiceResult<IReadOnlyList<AiFeedbackDto>>> ListFeedbackAsync(long tenantId, CancellationToken ct = default);
     Task<ServiceResult<AiUsageReportDto>> GetUsageReportAsync(long tenantId, int days, CancellationToken ct = default);

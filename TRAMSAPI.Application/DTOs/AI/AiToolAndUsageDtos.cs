@@ -23,6 +23,7 @@ public class AiMeterAnalyzeResponseDto
     public List<string> Warnings { get; set; } = new();
     public bool InjectionDetected { get; set; }
     public bool RequiresReview { get; set; } = true;
+    public string? FallbackNotice { get; set; }
 }
 
 public class AiMeterPrepareSaveRequestDto
@@ -124,4 +125,34 @@ public class AiAuditLogDto
     public string Outcome { get; set; } = string.Empty;
     public string? Detail { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+
+public class AiKeepAliveStatusDto
+{
+    public string ServiceUrl { get; set; } = string.Empty;
+    public bool IsReachable { get; set; }
+    public string Status { get; set; } = "Unknown";
+    public int LatencyMs { get; set; }
+    public int RagChunksLoaded { get; set; }
+    public List<string> EnabledProviders { get; set; } = new();
+    public bool FailoverEnabled { get; set; }
+    public DateTime CheckedAtUtc { get; set; }
+    public DateTime? NextScheduledCheckUtc { get; set; }
+    public bool KeepAliveEnabled { get; set; }
+    public int IntervalMinutes { get; set; }
+    public string TriggerSource { get; set; } = "Unknown";
+    public string? ActiveProviderKey { get; set; }
+    public string? ActiveModelName { get; set; }
+    public string? ProbeReply { get; set; }
+    public string? FallbackNotice { get; set; }
+    public string? Message { get; set; }
+}
+
+public class AiTrainingExampleCreateDto
+{
+    [Required, StringLength(600)]
+    public string PromptExample { get; set; } = string.Empty;
+
+    [Required, StringLength(1500)]
+    public string GuidanceRule { get; set; } = string.Empty;
 }

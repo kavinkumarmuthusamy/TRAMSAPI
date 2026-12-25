@@ -14,6 +14,7 @@ public class AiController : ApiControllerBase
     private readonly IAiMeterService _meterService;
     private readonly IAiFeedbackUsageService _feedbackUsageService;
     private readonly IAiPermissionChecker _permissionChecker;
+    private readonly IAiKeepAliveMonitor _keepAliveMonitor;
 
     public AiController(
         IAiChatService chatService,
@@ -21,6 +22,7 @@ public class AiController : ApiControllerBase
         IAiMeterService meterService,
         IAiFeedbackUsageService feedbackUsageService,
         IAiPermissionChecker permissionChecker,
+        IAiKeepAliveMonitor keepAliveMonitor,
         ICurrentUser currentUser) : base(currentUser)
     {
         _chatService = chatService;
@@ -28,6 +30,30 @@ public class AiController : ApiControllerBase
         _meterService = meterService;
         _feedbackUsageService = feedbackUsageService;
         _permissionChecker = permissionChecker;
+        _keepAliveMonitor = keepAliveMonitor;
+    }
+
+    [HttpGet("health-status")]
+    public IActionResult GetAiEngineHealthStatus()
+    {
+        if (!TryResolveTenantAndUser(null, out _, out _, out var error))
+            return error!;
+
+        return FromServiceResult(Application.DTOs.Common.ServiceResult<AiKeepAliveStatusDto>.Ok(_keepAliveMonitor.GetSnapshot()));
+    }
+
+    [HttpPost("wakeup")]
+    [EnableRateLimiting("AiLimiter")]
+    public async Task<IActionResult> WakeUpAndTestAi([FromQuery] bool probeProvider = false, CancellationToken ct = default)
+    {
+        if (!TryResolveTenantAndUser(null, out _, out _, out var error))
+            return error!;
+
+        var status = await _keepAliveMonitor.CheckNowAsync(probeProvider, "ManualUiTest", ct);
+        var msg = status.IsReachable
+            ? (status.Message ?? "TRAMSAI is awake and healthy.")
+            : (status.Message ?? "TRAMSAI did not respond cleanly.");
+        return FromServiceResult(Application.DTOs.Common.ServiceResult<AiKeepAliveStatusDto>.Ok(status, msg));
     }
 
     [HttpGet("providers")]
@@ -183,6 +209,22 @@ public class AiController : ApiControllerBase
             return error!;
 
         var result = await _feedbackUsageService.SubmitFeedbackAsync(resolvedTenantId, userId, request, ct);
+        return FromServiceResult(result);
+    }
+
+    [HttpPost("training-examples")]
+    public async Task<IActionResult> AddTrainingExample([FromBody] AiTrainingExampleCreateDto request, [FromQuery] long? tenantId, CancellationToken ct)
+    {
+        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+            return error!;
+
+        var result = await _feedbackUsageService.CreateTrainingExampleAsync(
+            resolvedTenantId,
+            userId,
+            CurrentUser.IsSystemUser,
+            CurrentUser.Roles,
+            request,
+            ct);
         return FromServiceResult(result);
     }
 

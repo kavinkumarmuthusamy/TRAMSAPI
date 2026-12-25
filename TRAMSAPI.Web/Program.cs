@@ -134,6 +134,7 @@ builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddHostedService<BackgroundAuditHostedService>();
 builder.Services.AddHostedService<DatabaseWarmupHostedService>();
 builder.Services.AddHostedService<AiRetentionHostedService>();
+builder.Services.AddHostedService<AiKeepAliveHostedService>();
 
 // Configure Rate Limiting (Protects Login from brute force attacks)
 builder.Services.AddRateLimiter(options =>
@@ -297,8 +298,13 @@ app.UseMiddleware<ActiveAccountValidationMiddleware>();
 // 5. Authorization Middleware
 app.UseAuthorization();
 
-// Health check endpoint to verify database connectivity and seed data
-app.MapGet("/api/health", async (ApplicationDbContext db, IMemoryCache cache, CancellationToken ct) =>
+// Health check endpoint to verify database connectivity, seed data, and optionally wake TRAMSAI
+app.MapGet("/api/health", async (
+    ApplicationDbContext db,
+    IMemoryCache cache,
+    IAiKeepAliveMonitor aiKeepAlive,
+    bool wakeAi = false,
+    CancellationToken ct = default) =>
 {
     var adminUser = await db.Users
         .AsNoTracking()
@@ -310,12 +316,29 @@ app.MapGet("/api/health", async (ApplicationDbContext db, IMemoryCache cache, Ca
         ? tables.Count
         : await db.TablesList.AsNoTracking().CountAsync(ct);
 
+    var aiStatus = wakeAi
+        ? await aiKeepAlive.TriggerPublicWakeIfStaleAsync(ct)
+        : aiKeepAlive.GetSnapshot();
+
     return Results.Ok(new
     {
         status = "Healthy",
         databaseConnected = true,
         totalTablesSeeded = tableCount,
-        seededAdminUser = adminUser
+        seededAdminUser = adminUser,
+        aiKeepAlive = new
+        {
+            aiStatus.IsReachable,
+            aiStatus.Status,
+            aiStatus.LatencyMs,
+            aiStatus.RagChunksLoaded,
+            aiStatus.EnabledProviders,
+            aiStatus.KeepAliveEnabled,
+            aiStatus.IntervalMinutes,
+            aiStatus.CheckedAtUtc,
+            aiStatus.NextScheduledCheckUtc,
+            aiStatus.TriggerSource
+        }
     });
 })
 .WithName("HealthCheck")

@@ -78,6 +78,7 @@ public static class DependencyInjection
         services.AddScoped<ITranslationService, TranslationService>();
         services.AddSingleton<ICloudinaryService, CloudinaryService>();
         services.AddSingleton<IAiEngineClient, AiEngineClient>();
+        services.AddSingleton<IAiKeepAliveMonitor, AiKeepAliveMonitorService>();
 
         // Vehicle Master Repositories
         services.AddScoped<IVehicleCategoryRepository, VehicleCategoryRepository>();

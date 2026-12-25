@@ -100,7 +100,8 @@ public class AiMeterService : IAiMeterService
             Language = language,
             VehicleHint = vehicleHint,
             MimeType = file.ContentType,
-            ImageBase64 = Convert.ToBase64String(bytes)
+            ImageBase64 = Convert.ToBase64String(bytes),
+            AllowFailover = true
         }, ct);
 
         await _aiRepo.AddUsageLogAsync(new AiUsageLog
@@ -176,7 +177,8 @@ public class AiMeterService : IAiMeterService
             DetectedText = engineRes.DetectedText,
             Warnings = engineRes.Warnings,
             InjectionDetected = engineRes.InjectionDetected,
-            RequiresReview = true
+            RequiresReview = true,
+            FallbackNotice = engineRes.FallbackNotice
         });
     }
 

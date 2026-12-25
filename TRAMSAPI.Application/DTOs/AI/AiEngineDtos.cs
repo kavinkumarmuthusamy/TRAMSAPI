@@ -132,6 +132,9 @@ public class AiEngineChatTurnRequestDto
 
     [JsonPropertyName("use_rag")]
     public bool UseRag { get; set; } = true;
+
+    [JsonPropertyName("allow_failover")]
+    public bool? AllowFailover { get; set; }
 }
 
 public class AiEngineUsageDto
@@ -186,6 +189,9 @@ public class AiEngineChatTurnResponseDto
 
     [JsonPropertyName("injection_warning")]
     public string? InjectionWarning { get; set; }
+
+    [JsonPropertyName("fallback_notice")]
+    public string? FallbackNotice { get; set; }
 }
 
 public class AiEngineClarificationItemDto
@@ -234,6 +240,9 @@ public class AiEngineMeterRequestDto
 
     [JsonPropertyName("image_base64")]
     public string ImageBase64 { get; set; } = string.Empty;
+
+    [JsonPropertyName("allow_failover")]
+    public bool? AllowFailover { get; set; }
 }
 
 public class AiEngineMeterResponseDto
@@ -276,6 +285,9 @@ public class AiEngineMeterResponseDto
 
     [JsonPropertyName("requires_review")]
     public bool RequiresReview { get; set; } = true;
+
+    [JsonPropertyName("fallback_notice")]
+    public string? FallbackNotice { get; set; }
 
     [JsonPropertyName("usage")]
     public AiEngineUsageDto Usage { get; set; } = new();

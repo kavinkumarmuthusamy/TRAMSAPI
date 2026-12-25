@@ -66,6 +66,8 @@ public sealed class FakeAiEngineClient : IAiEngineClient
     public Queue<Func<AiEngineChatTurnRequestDto, AiEngineChatTurnResponseDto>> ChatTurns { get; } = new();
     public List<AiEngineChatTurnRequestDto> CapturedChatRequests { get; } = new();
     public Func<AiEngineMeterRequestDto, AiEngineMeterResponseDto>? MeterHandler { get; set; }
+    public int HealthCheckCallCount { get; private set; }
+    public bool LastHealthProbeRequested { get; private set; }
 
     public IReadOnlyList<AiProviderInfoDto> Providers { get; set; } = new List<AiProviderInfoDto>
     {
@@ -125,6 +127,27 @@ public sealed class FakeAiEngineClient : IAiEngineClient
                 EstimatedCostUsd = 0.0002m,
                 LatencyMs = 110
             }
+        });
+    }
+
+    public Task<AiKeepAliveStatusDto> CheckHealthAndWakeAsync(bool probeProvider = false, CancellationToken ct = default)
+    {
+        HealthCheckCallCount++;
+        LastHealthProbeRequested = probeProvider;
+        return Task.FromResult(new AiKeepAliveStatusDto
+        {
+            ServiceUrl = "https://tramsai.example.local",
+            IsReachable = true,
+            Status = "Ready",
+            LatencyMs = 35,
+            RagChunksLoaded = 18,
+            EnabledProviders = new List<string> { "gemini", "openai" },
+            FailoverEnabled = true,
+            CheckedAtUtc = DateTime.UtcNow,
+            ActiveProviderKey = probeProvider ? "gemini" : null,
+            ActiveModelName = probeProvider ? "gemini-3.5-flash-lite" : null,
+            ProbeReply = probeProvider ? "OK" : null,
+            Message = probeProvider ? "TRAMSAI awake & AI probe answered via gemini." : "TRAMSAI awake & internal warmup verified."
         });
     }
 }
@@ -201,7 +224,9 @@ public sealed class TramsAiTestHarness : IDisposable
             .ToList();
         foreach (var d in toRemove) services.Remove(d);
 
-        services.AddDbContext<ApplicationDbContext>(opt => opt.UseInMemoryDatabase(dbName));
+        services.AddDbContext<ApplicationDbContext>(opt =>
+            opt.UseInMemoryDatabase(dbName)
+               .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning)));
 
         CurrentUser = new MutableTestCurrentUser();
         FakeEngine = new FakeAiEngineClient();
