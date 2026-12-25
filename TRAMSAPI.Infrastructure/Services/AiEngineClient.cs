@@ -10,7 +10,7 @@ namespace TRAMSAPI.Infrastructure.Services;
 
 public class AiEngineClient : IAiEngineClient
 {
-    private static readonly HttpClient SharedClient = new() { Timeout = TimeSpan.FromSeconds(75) };
+    private static readonly HttpClient SharedClient = new() { Timeout = TimeSpan.FromSeconds(100) };
     private readonly string _baseUrl;
     private readonly string _internalKey;
 
@@ -27,10 +27,14 @@ public class AiEngineClient : IAiEngineClient
 
     public async Task<IReadOnlyList<AiProviderInfoDto>> GetProvidersAsync(CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Get, "/api/v1/providers");
-        using var resp = await SharedClient.SendAsync(req, ct);
+        using var resp = await SendWithWakeRetryAsync(() => CreateRequest(HttpMethod.Get, "/api/v1/providers"), ct);
         if (!resp.IsSuccessStatusCode)
-            throw new BadGatewayException($"TRAMSAI providers endpoint failed with status {(int)resp.StatusCode}.");
+        {
+            var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403)
+                throw new BadGatewayException("TRAMSAI auth failed (HTTP 401): AiSettings:InternalApiKey does not match TRAMSAI_INTERNAL_KEY.");
+            throw new BadGatewayException(errDetail ?? $"TRAMSAI providers endpoint failed with status {(int)resp.StatusCode}.");
+        }
 
         var items = await resp.Content.ReadFromJsonAsync<List<AiProviderInfoDto>>(cancellationToken: ct);
         return items ?? new List<AiProviderInfoDto>();
@@ -40,13 +44,18 @@ public class AiEngineClient : IAiEngineClient
         AiEngineChatTurnRequestDto request,
         CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Post, "/api/v1/chat/turn");
-        req.Content = JsonContent.Create(request);
+        using var resp = await SendWithWakeRetryAsync(() =>
+        {
+            var req = CreateRequest(HttpMethod.Post, "/api/v1/chat/turn");
+            req.Content = JsonContent.Create(request);
+            return req;
+        }, ct);
 
-        using var resp = await SharedClient.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
         {
             var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403)
+                throw new BadGatewayException("TRAMSAI auth failed (HTTP 401): verify AiSettings:InternalApiKey matches TRAMSAI_INTERNAL_KEY.");
             if ((int)resp.StatusCode == 503)
                 throw new ServiceUnavailableException(errDetail ?? "Configured AI provider is disabled or unavailable.");
             throw new BadGatewayException(errDetail ?? $"AI engine request failed with status {(int)resp.StatusCode}.");
@@ -60,13 +69,18 @@ public class AiEngineClient : IAiEngineClient
         AiEngineMeterRequestDto request,
         CancellationToken ct = default)
     {
-        using var req = CreateRequest(HttpMethod.Post, "/api/v1/ocr/meter");
-        req.Content = JsonContent.Create(request);
+        using var resp = await SendWithWakeRetryAsync(() =>
+        {
+            var req = CreateRequest(HttpMethod.Post, "/api/v1/ocr/meter");
+            req.Content = JsonContent.Create(request);
+            return req;
+        }, ct);
 
-        using var resp = await SharedClient.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
         {
             var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403)
+                throw new BadGatewayException("TRAMSAI auth failed (HTTP 401): verify AiSettings:InternalApiKey matches TRAMSAI_INTERNAL_KEY.");
             if ((int)resp.StatusCode == 400)
                 throw new BadRequestException(errDetail ?? "Invalid image payload for meter analysis.");
             if ((int)resp.StatusCode == 503)
@@ -76,6 +90,53 @@ public class AiEngineClient : IAiEngineClient
 
         var body = await resp.Content.ReadFromJsonAsync<AiEngineMeterResponseDto>(cancellationToken: ct);
         return body ?? throw new BadGatewayException("Empty meter extraction response from TRAMSAI.");
+    }
+
+    private async Task<HttpResponseMessage> SendWithWakeRetryAsync(
+        Func<HttpRequestMessage> buildRequest,
+        CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var req = buildRequest();
+            try
+            {
+                var resp = await SharedClient.SendAsync(req, ct);
+                var code = (int)resp.StatusCode;
+                if (attempt == 0 && (code == 502 || code == 503 || code == 504))
+                {
+                    var detail = await ExtractFastApiDetailAsync(resp, ct);
+                    // Only retry proxy-level gateway errors (sleeping host), not FastAPI JSON error details.
+                    if (string.IsNullOrWhiteSpace(detail))
+                    {
+                        resp.Dispose();
+                        await TryWarmUpHealthAsync(ct);
+                        continue;
+                    }
+                }
+                return resp;
+            }
+            catch (Exception ex) when (attempt == 0 && !ct.IsCancellationRequested && (ex is HttpRequestException || ex is TaskCanceledException))
+            {
+                await TryWarmUpHealthAsync(ct);
+            }
+        }
+
+        throw new BadGatewayException("TRAMSAI Python engine did not respond after wake-up retry.");
+    }
+
+    private async Task TryWarmUpHealthAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var wakeReq = new HttpRequestMessage(HttpMethod.Get, $"{_baseUrl}/health");
+            using var wakeResp = await SharedClient.SendAsync(wakeReq, ct);
+            _ = wakeResp.StatusCode;
+        }
+        catch
+        {
+            // Best-effort cold-start wake
+        }
     }
 
     public async Task<AiKeepAliveStatusDto> CheckHealthAndWakeAsync(bool probeProvider = false, CancellationToken ct = default)

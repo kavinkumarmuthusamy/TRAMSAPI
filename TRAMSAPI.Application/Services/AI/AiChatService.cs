@@ -51,9 +51,14 @@ public class AiChatService : BaseService, IAiChatService
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "TRAMSAI provider status fetch failed.");
+            var detail = string.IsNullOrWhiteSpace(ex.Message) ? "connection failed" : ex.Message;
+            if (detail.Length > 200) detail = detail[..200];
+            var reason = detail.Contains("401", StringComparison.OrdinalIgnoreCase)
+                ? detail
+                : $"TRAMSAI unreachable ({detail}) — retry or wake AI.";
             return ServiceResult<IReadOnlyList<AiProviderInfoDto>>.Ok(new List<AiProviderInfoDto>
             {
-                new() { ProviderKey = "gemini", DisplayName = "Google Gemini", ModelName = "gemini-3.5-flash-lite", Enabled = false, SupportsVision = true, SupportsTools = true, Reason = "TRAMSAI Python engine is not reachable." }
+                new() { ProviderKey = "gemini", DisplayName = "Google Gemini", ModelName = "gemini-3.5-flash-lite", Enabled = false, SupportsVision = true, SupportsTools = true, Reason = reason }
             });
         }
     }

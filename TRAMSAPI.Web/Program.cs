@@ -24,6 +24,11 @@ using TRAMSAPI.Web.Serialization;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true);
+var baseLocalSettings = Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json");
+if (File.Exists(baseLocalSettings))
+{
+    builder.Configuration.AddJsonFile(baseLocalSettings, optional: true, reloadOnChange: true);
+}
 
 // Add services to the container.
 builder.Services.AddControllers(options =>
