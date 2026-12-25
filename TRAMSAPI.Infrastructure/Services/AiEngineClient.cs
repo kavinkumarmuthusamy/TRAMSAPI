@@ -16,14 +16,18 @@ public class AiEngineClient : IAiEngineClient
 
     public AiEngineClient(IConfiguration configuration)
     {
-        var configuredUrl = Environment.GetEnvironmentVariable("TRAMSAI_URL")
-                            ?? configuration["AiSettings:ServiceUrl"]
-                            ?? "http://127.0.0.1:8000";
+        var configuredUrl = FirstNonEmpty(
+            Environment.GetEnvironmentVariable("TRAMSAI_URL"),
+            configuration["AiSettings:ServiceUrl"],
+            "http://127.0.0.1:8000");
         _baseUrl = configuredUrl.TrimEnd('/');
-        _internalKey = Environment.GetEnvironmentVariable("TRAMSAI_INTERNAL_KEY")
-                       ?? configuration["AiSettings:InternalApiKey"]
-                       ?? string.Empty;
+        _internalKey = FirstNonEmpty(
+            Environment.GetEnvironmentVariable("TRAMSAI_INTERNAL_KEY"),
+            configuration["AiSettings:InternalApiKey"]);
     }
+
+    private static string FirstNonEmpty(params string?[] candidates) =>
+        candidates.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s))?.Trim() ?? string.Empty;
 
     public async Task<IReadOnlyList<AiProviderInfoDto>> GetProvidersAsync(CancellationToken ct = default)
     {
