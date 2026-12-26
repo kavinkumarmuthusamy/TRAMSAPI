@@ -130,4 +130,156 @@ public partial class TramsAiSecurityAndWorkflowTests
         Assert.Contains(sentReq.ApprovedFeedbackHints,
             h => h.PromptExample == "TN56 ku diesel podu" && h.CorrectedGuidance.Contains("TN561234"));
     }
+
+    [Fact]
+    public async Task ConfirmedCloudToolResponse_SavesParameterizedLocalSkill_WithStrictAdminRbac()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var istToday = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5));
+        var istYesterdayIso = istToday.AddDays(-1).ToString("yyyy-MM-dd");
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+
+        // Enqueue Hop 0 (cloud picks search_expenses) and Hop 1 (cloud summarizes live DB output)
+        harness.FakeEngine.ChatTurns.Enqueue(_ => new AiEngineChatTurnResponseDto
+        {
+            Status = "tool_calls",
+            DetectedLanguage = "tanglish",
+            ToolCalls = new List<AiEngineToolCallDto>
+            {
+                new()
+                {
+                    CallId = "call_1",
+                    ToolName = "search_expenses",
+                    Arguments = new Dictionary<string, object?>
+                    {
+                        ["fromDate"] = istYesterdayIso,
+                        ["toDate"] = istYesterdayIso
+                    }
+                }
+            },
+            Usage = new AiEngineUsageDto
+            {
+                ProviderKey = "gemini",
+                ModelName = "gemini-3.5-flash-lite",
+                PromptTokens = 80,
+                CompletionTokens = 25,
+                TotalTokens = 105
+            }
+        });
+        harness.FakeEngine.ChatTurns.Enqueue(_ => new AiEngineChatTurnResponseDto
+        {
+            Status = "final_answer",
+            Reply = "Nethu vehicle expense Rs 1,850.",
+            DetectedLanguage = "tanglish",
+            Usage = new AiEngineUsageDto
+            {
+                ProviderKey = "gemini",
+                ModelName = "gemini-3.5-flash-lite",
+                PromptTokens = 90,
+                CompletionTokens = 30,
+                TotalTokens = 120
+            }
+        });
+
+        var chatSvc = harness.GetService<IAiChatService>();
+        var feedbackSvc = harness.GetService<IAiFeedbackUsageService>();
+
+        var firstChat = await chatSvc.ChatAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            new AiChatRequestDto
+            {
+                Message = "Nethu vehicle expense evlo?",
+                Language = "tanglish"
+            });
+        Assert.True(firstChat.Success, firstChat.Message);
+        Assert.True(firstChat.Data!.MessageId > 0);
+
+        // Admin confirms solution -> immediately saves Approved [LOCAL_SKILL] with {yesterday} placeholder
+        var saveSkill = await feedbackSvc.SubmitFeedbackAsync(
+            100, 1001,
+            new AiFeedbackCreateDto
+            {
+                ConversationId = firstChat.Data.ConversationId,
+                MessageId = firstChat.Data.MessageId,
+                Rating = 1,
+                UserPrompt = "Nethu vehicle expense evlo?",
+                AssistantResponse = firstChat.Data.Reply,
+                SaveAsLocalSkill = true
+            },
+            CancellationToken.None,
+            isSystemUser: false,
+            jwtRoles: new[] { "FleetAdmin" });
+
+        Assert.True(saveSkill.Success, saveSkill.Message);
+        Assert.Equal(AiFeedbackStatus.Approved, saveSkill.Data!.ApprovalStatus);
+        Assert.NotNull(saveSkill.Data.CorrectedGuidance);
+        Assert.StartsWith("[LOCAL_SKILL]", saveSkill.Data.CorrectedGuidance);
+        Assert.Contains("search_expenses", saveSkill.Data.CorrectedGuidance);
+        Assert.Contains("{yesterday}", saveSkill.Data.CorrectedGuidance);
+
+        // Non-admin clicking SaveAsLocalSkill is kept Pending (strict RBAC: cannot self-approve local skills)
+        harness.CurrentUser.ActAs(100, 1002, "Ravi Driver", "Driver");
+        var unprivSave = await feedbackSvc.SubmitFeedbackAsync(
+            100, 1002,
+            new AiFeedbackCreateDto
+            {
+                Rating = 1,
+                UserPrompt = "Driver trick prompt",
+                AssistantResponse = "Should remain pending",
+                SaveAsLocalSkill = true
+            },
+            CancellationToken.None,
+            isSystemUser: false,
+            jwtRoles: new[] { "Driver" });
+
+        Assert.True(unprivSave.Success, unprivSave.Message);
+        Assert.Equal(AiFeedbackStatus.Pending, unprivSave.Data!.ApprovalStatus);
+
+        // Subsequent turn in tenant 100 receives approved [LOCAL_SKILL] and keeps Hop 1 pinned to local-cache
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        harness.FakeEngine.ChatTurns.Enqueue(_ => new AiEngineChatTurnResponseDto
+        {
+            Status = "tool_calls",
+            DetectedLanguage = "tanglish",
+            ToolCalls = new List<AiEngineToolCallDto>
+            {
+                new()
+                {
+                    CallId = "local_skill_1",
+                    ToolName = "search_expenses",
+                    Arguments = new Dictionary<string, object?> { ["fromDate"] = istYesterdayIso, ["toDate"] = istYesterdayIso }
+                }
+            },
+            Usage = new AiEngineUsageDto { ProviderKey = "local-cache", ModelName = "learned-skill", TotalTokens = 0 }
+        });
+        harness.FakeEngine.ChatTurns.Enqueue(req =>
+        {
+            Assert.Equal("local-cache", req.PreferredProvider);
+            return new AiEngineChatTurnResponseDto
+            {
+                Status = "final_answer",
+                Reply = "Found 1 record(s) | Total: Rs 1,850.00",
+                DetectedLanguage = "tanglish",
+                Usage = new AiEngineUsageDto { ProviderKey = "local-cache", ModelName = "learned-skill", TotalTokens = 0 }
+            };
+        });
+
+        var repeatChat = await chatSvc.ChatAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            new AiChatRequestDto
+            {
+                ConversationId = firstChat.Data.ConversationId,
+                Message = "Yesterday vehicle expense evlo",
+                Language = "tanglish"
+            });
+
+        Assert.True(repeatChat.Success, repeatChat.Message);
+        Assert.Equal("local-cache", repeatChat.Data!.ProviderKey);
+        Assert.Equal(0, repeatChat.Data.Usage!.TotalTokens);
+        var hop0Req = harness.FakeEngine.CapturedChatRequests[^2];
+        Assert.Contains(hop0Req.ApprovedFeedbackHints, h => h.CorrectedGuidance.StartsWith("[LOCAL_SKILL]"));
+    }
 }

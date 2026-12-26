@@ -80,6 +80,7 @@ public interface IAiRepository
     Task<bool> DeleteConversationAsync(long tenantId, long userId, long conversationId, CancellationToken ct = default);
 
     Task<AiMessage> AddMessageAsync(AiMessage entity, CancellationToken ct = default);
+    Task<AiMessage?> GetMessageByIdAsync(long tenantId, long userId, long messageId, CancellationToken ct = default);
     Task<IReadOnlyList<AiMessage>> GetRecentMessagesAsync(long tenantId, long userId, long conversationId, int limit = 20, CancellationToken ct = default);
 
     Task<AiActionProposal> AddProposalAsync(AiActionProposal entity, CancellationToken ct = default);
@@ -193,7 +194,7 @@ public interface IAiMeterService
 
 public interface IAiFeedbackUsageService
 {
-    Task<ServiceResult<AiFeedbackDto>> SubmitFeedbackAsync(long tenantId, long userId, AiFeedbackCreateDto request, CancellationToken ct = default);
+    Task<ServiceResult<AiFeedbackDto>> SubmitFeedbackAsync(long tenantId, long userId, AiFeedbackCreateDto request, CancellationToken ct = default, bool isSystemUser = false, IReadOnlyList<string>? jwtRoles = null);
     Task<ServiceResult<AiFeedbackDto>> CreateTrainingExampleAsync(long tenantId, long actorUserId, bool isSystemUser, IReadOnlyList<string> jwtRoles, AiTrainingExampleCreateDto request, CancellationToken ct = default);
     Task<ServiceResult<AiFeedbackDto>> ReviewFeedbackAsync(long tenantId, long actorUserId, bool isSystemUser, IReadOnlyList<string> jwtRoles, long feedbackId, bool approve, CancellationToken ct = default);
     Task<ServiceResult<IReadOnlyList<AiFeedbackDto>>> ListFeedbackAsync(long tenantId, CancellationToken ct = default);

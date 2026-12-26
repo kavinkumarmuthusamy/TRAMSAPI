@@ -10,7 +10,7 @@ using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Application.Services;
 
-public class AiChatService : BaseService, IAiChatService
+public partial class AiChatService : BaseService, IAiChatService
 {
     private readonly IAiRepository _aiRepo;
     private readonly IAiPermissionChecker _permChecker;
@@ -176,7 +176,7 @@ public class AiChatService : BaseService, IAiChatService
             }
 
             var permittedTools = _toolRegistry.GetPermittedEngineTools(perms, out var deniedCapabilities);
-            var approvedHints = await _aiRepo.GetApprovedFeedbackHintsAsync(tenantId, 12, ct);
+            var approvedHints = await _aiRepo.GetApprovedFeedbackHintsAsync(tenantId, 20, ct);
             var refDate = DateTime.UtcNow.AddHours(5.5).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             var engineRequest = new AiEngineChatTurnRequestDto
@@ -200,6 +200,8 @@ public class AiChatService : BaseService, IAiChatService
 
             AiEngineChatTurnResponseDto? lastEngineResp = null;
             AiActionProposalDto? proposedAction = null;
+            var executedReadCalls = new List<AiEngineToolCallDto>();
+            AiEngineToolCallDto? capturedWriteCall = null;
             var fallbackNotices = new List<string>();
             var totalPromptTokens = 0;
             var totalCompletionTokens = 0;
@@ -209,6 +211,13 @@ public class AiChatService : BaseService, IAiChatService
             for (var hop = 0; hop < _maxToolHops; hop++)
             {
                 lastEngineResp = await _engineClient.RunChatTurnAsync(engineRequest, ct);
+
+                if (string.Equals(lastEngineResp.Status, "tool_calls", StringComparison.OrdinalIgnoreCase) &&
+                    (string.Equals(lastEngineResp.Usage.ProviderKey, "local-cache", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(lastEngineResp.Usage.ProviderKey, "local", StringComparison.OrdinalIgnoreCase)))
+                {
+                    engineRequest.PreferredProvider = lastEngineResp.Usage.ProviderKey;
+                }
 
                 if (!string.IsNullOrWhiteSpace(lastEngineResp.FallbackNotice))
                 {
@@ -290,6 +299,7 @@ public class AiChatService : BaseService, IAiChatService
                     }
                     else if (previewOutcome.Succeeded && previewOutcome.Proposal != null)
                     {
+                        capturedWriteCall = writeCall;
                         proposedAction = previewOutcome.Proposal;
                         lastEngineResp.Status = "confirmation_required";
                         lastEngineResp.Reply = $"Please review and confirm this change for {perms.CompanyName}:\n**{proposedAction.Summary}**";
@@ -306,6 +316,10 @@ public class AiChatService : BaseService, IAiChatService
                 foreach (var call in lastEngineResp.ToolCalls)
                 {
                     var (ok, json) = await _readExecutor.ExecuteReadToolAsync(perms, call.ToolName, call.Arguments, ct);
+                    if (ok)
+                    {
+                        executedReadCalls.Add(call);
+                    }
                     engineRequest.ToolRoundOutputs.Add(new AiEngineToolOutputDto
                     {
                         CallId = call.CallId,
@@ -338,6 +352,11 @@ public class AiChatService : BaseService, IAiChatService
             conversation.UpdatedAt = DateTime.UtcNow;
             await _aiRepo.UpdateConversationAsync(conversation, ct);
 
+            var canSaveAsStaticQa = string.Equals(lastEngineResp.Status, "final_answer", StringComparison.OrdinalIgnoreCase)
+                && executedReadCalls.Count == 0
+                && proposedAction == null
+                && !string.IsNullOrWhiteSpace(lastEngineResp.Reply);
+
             var assistantMsg = await _aiRepo.AddMessageAsync(new AiMessage
             {
                 ConversationId = conversation.ConversationId,
@@ -348,7 +367,7 @@ public class AiChatService : BaseService, IAiChatService
                 Language = lastEngineResp.DetectedLanguage,
                 ProviderKey = lastEngineResp.Usage.ProviderKey,
                 ModelName = lastEngineResp.Usage.ModelName,
-                MetadataJson = proposedAction != null ? JsonSerializer.Serialize(new { proposalId = proposedAction.ProposalId }) : null,
+                MetadataJson = BuildAssistantMessageMetadataJson(proposedAction, capturedWriteCall, executedReadCalls, refDate, canSaveAsStaticQa),
                 CreatedAt = DateTime.UtcNow
             }, ct);
 

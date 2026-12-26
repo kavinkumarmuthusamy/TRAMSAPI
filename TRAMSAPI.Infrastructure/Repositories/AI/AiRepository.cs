@@ -200,6 +200,11 @@ public partial class AiRepository : IAiRepository
         await _context.SaveChangesAsync(ct);
     }
 
+    public Task<AiMessage?> GetMessageByIdAsync(long tenantId, long userId, long messageId, CancellationToken ct = default) =>
+        _context.AiMessages
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.MessageId == messageId && m.TenantId == tenantId && m.UserId == userId, ct);
+
     public async Task<AiFeedback> AddFeedbackAsync(AiFeedback entity, CancellationToken ct = default)
     {
         await _context.AiFeedbacks.AddAsync(entity, ct);

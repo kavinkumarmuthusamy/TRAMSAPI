@@ -21,23 +21,68 @@ public class AiFeedbackUsageService : IAiFeedbackUsageService
         long tenantId,
         long userId,
         AiFeedbackCreateDto request,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool isSystemUser = false,
+        IReadOnlyList<string>? jwtRoles = null)
     {
+        var rating = request.Rating >= 0 ? 1 : -1;
+        var guidance = string.IsNullOrWhiteSpace(request.CorrectedGuidance) ? null : request.CorrectedGuidance.Trim();
+
+        if (rating > 0 && string.IsNullOrWhiteSpace(guidance) && request.MessageId.HasValue && request.MessageId.Value > 0)
+        {
+            var msg = await _aiRepo.GetMessageByIdAsync(tenantId, userId, request.MessageId.Value, ct);
+            guidance = AiChatService.TryExtractGuidanceFromMessageMetadata(
+                msg?.MetadataJson,
+                msg?.Content ?? request.AssistantResponse,
+                allowStaticQaFallback: request.SaveAsLocalSkill);
+        }
+        else if (rating > 0 && string.IsNullOrWhiteSpace(guidance) && request.SaveAsLocalSkill)
+        {
+            guidance = AiChatService.TryExtractGuidanceFromMessageMetadata(
+                null,
+                request.AssistantResponse,
+                allowStaticQaFallback: true);
+        }
+
+        var status = AiFeedbackStatus.Pending;
+        long? approvedBy = null;
+        DateTime? approvedAt = null;
+        var responseMessage = "Feedback saved for review.";
+
+        if (request.SaveAsLocalSkill && rating > 0 && !string.IsNullOrWhiteSpace(guidance))
+        {
+            var perms = await _permChecker.GetLivePermissionsAsync(
+                tenantId, userId, isSystemUser, jwtRoles ?? Array.Empty<string>(), ct);
+            if (perms != null && (perms.HasPermission("ai_usage", "Edit") || perms.HasPermission("settings", "Edit")))
+            {
+                status = AiFeedbackStatus.Approved;
+                approvedBy = userId;
+                approvedAt = DateTime.UtcNow;
+                responseMessage = "Confirmed & saved to Local AI (0 external tokens on future matches).";
+            }
+            else
+            {
+                responseMessage = "Saved as pending for administrator approval before local AI activation.";
+            }
+        }
+
         var saved = await _aiRepo.AddFeedbackAsync(new AiFeedback
         {
             TenantId = tenantId,
             UserId = userId,
             ConversationId = request.ConversationId,
             MessageId = request.MessageId,
-            Rating = request.Rating >= 0 ? 1 : -1,
+            Rating = rating,
             UserPrompt = request.UserPrompt.Trim(),
             AssistantResponse = request.AssistantResponse.Trim(),
-            CorrectedGuidance = string.IsNullOrWhiteSpace(request.CorrectedGuidance) ? null : request.CorrectedGuidance.Trim(),
-            ApprovalStatus = AiFeedbackStatus.Pending,
+            CorrectedGuidance = guidance,
+            ApprovalStatus = status,
+            ApprovedBy = approvedBy,
+            ApprovedAt = approvedAt,
             CreatedAt = DateTime.UtcNow
         }, ct);
 
-        return ServiceResult<AiFeedbackDto>.Created(Map(saved), "Feedback saved for review.");
+        return ServiceResult<AiFeedbackDto>.Created(Map(saved), responseMessage);
     }
 
     public async Task<ServiceResult<AiFeedbackDto>> CreateTrainingExampleAsync(
@@ -92,12 +137,23 @@ public class AiFeedbackUsageService : IAiFeedbackUsageService
         if (existing == null)
             return ServiceResult<AiFeedbackDto>.NotFound("Feedback entry not found.");
 
+        if (approve && existing.Rating > 0 && string.IsNullOrWhiteSpace(existing.CorrectedGuidance))
+        {
+            AiMessage? msg = existing.MessageId.HasValue && existing.MessageId.Value > 0
+                ? await _aiRepo.GetMessageByIdAsync(tenantId, existing.UserId, existing.MessageId.Value, ct)
+                : null;
+            existing.CorrectedGuidance = AiChatService.TryExtractGuidanceFromMessageMetadata(
+                msg?.MetadataJson,
+                msg?.Content ?? existing.AssistantResponse,
+                allowStaticQaFallback: true);
+        }
+
         existing.ApprovalStatus = approve ? AiFeedbackStatus.Approved : AiFeedbackStatus.Rejected;
         existing.ApprovedBy = actorUserId;
         existing.ApprovedAt = DateTime.UtcNow;
         await _aiRepo.UpdateFeedbackAsync(existing, ct);
 
-        return ServiceResult<AiFeedbackDto>.Ok(Map(existing), approve ? "Feedback approved for retrieval." : "Feedback rejected.");
+        return ServiceResult<AiFeedbackDto>.Ok(Map(existing), approve ? "Feedback approved for local AI reuse." : "Feedback rejected.");
     }
 
     public async Task<ServiceResult<IReadOnlyList<AiFeedbackDto>>> ListFeedbackAsync(long tenantId, CancellationToken ct = default)

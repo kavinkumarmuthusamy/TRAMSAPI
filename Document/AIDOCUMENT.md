@@ -1,605 +1,466 @@
-# TRAMS — AI, OCR Image-to-Field Auto-Fill & Multi-LLM Assistant Architecture (`AIDOCUMENT`)
+# TRAMS AI — System Design, Colorful Flowcharts & Architecture Guide (`AIDOCUMENT`)
 
-**Document Version:** 1.0  
-**Last Updated:** 2026-12-21  
-**Target System:** **TRAMS** (*Transport & Machinery Asset Management System*)  
-**Codebase Scope:** `TRAMSAPI` (`.NET 10.0` Clean Architecture Web API) + `TRAMSUI` (`React 18 + TypeScript + Vite` SPA) + PostgreSQL (`trams` schema — 36 domain tables `tb_trams_*`, 14 integer enums, 18 EF Core migrations)
+**Document Version:** `2.0` *(Synced with Implemented Codebase)*  
+**Last Updated:** `2026-12-26`  
+**Stack Covered:** `TRAMSUI` (`React + TypeScript + Vite`) ↔ `TRAMSAPI` (`.NET 10 Clean Architecture` + `PostgreSQL` + `Cloudinary`) ↔ `TRAMSAI` (`Python FastAPI`)  
+
+> [!IMPORTANT]
+> **Security First by Design:** Python (`TRAMSAI`) and Cloud LLMs **never connect directly to PostgreSQL** and **never trust tenant IDs, roles, or permissions sent from the browser or model**. All authentication, live RBAC enforcement, tenant scoping, database reads, write previews, confirmation tokens, and audit logging happen exclusively inside `TRAMSAPI` (`.NET 10`).
 
 ---
 
 ## Table of Contents
-1. [Executive Summary & Core AI Objectives](#1-executive-summary--core-ai-objectives)
-2. [End-to-End AI System Architecture (SPA + .NET API + Multi-LLM Gateway)](#2-end-to-end-ai-system-architecture-spa--net-api--multi-llm-gateway)
-3. [Part 1 — Image-to-Input-Field Auto-Fill (OCR + Vision AI Integration)](#3-part-1--image-to-input-field-auto-fill-ocr--vision-ai-integration)
-   - [3.1 Which OCR / AI Model Strategy to Use (Pure OCR vs. Vision LLM vs. Hybrid)](#31-which-ocr--ai-model-strategy-to-use-pure-ocr-vs-vision-llm-vs-hybrid)
-   - [3.2 Use Case 1: Expense Bill / Fuel Receipt / Service Invoice -> `ExpensesPage`](#32-use-case-1-expense-bill--fuel-receipt--service-invoice---expensespage)
-   - [3.3 Use Case 2: Odometer / Hour Meter Reading -> `JobFormModal`, `MaintenancePage` & `VehiclesPage`](#33-use-case-2-odometer--hour-meter-reading---jobformmodal-maintenancepage--vehiclespage)
-   - [3.4 Use Case 3: Driver Licence ID (+ Vehicle RC Plate) -> `DriversPage` & `VehiclesPage`](#34-use-case-3-driver-licence-id--vehicle-rc-plate---driverspage--vehiclespage)
-   - [3.5 TRAMSUI Image Upload, Compression & Field-Fill UX](#35-tramsui-image-upload-compression--field-fill-ux)
-4. [Part 2 — Multi-Provider AI Integration (ChatGPT, Claude, DeepSeek, Gemini, Ollama)](#4-part-2--multi-provider-ai-integration-chatgpt-claude-deepseek-gemini-ollama)
-   - [4.1 Provider Capability & Protocol Comparison](#41-provider-capability--protocol-comparison)
-   - [4.2 Unified Provider Adapter Pattern (`IAiProviderAdapter` & `IAiModelGateway`)](#42-unified-provider-adapter-pattern-iaiprovideradapter--iaimodelgateway)
-5. [Part 3 — Linking TRAMS Tables + Prompts ("Check / Get Data" & "Add / Update Data")](#5-part-3--linking-trams-tables--prompts-check--get-data--add--update-data)
-   - [5.1 Security Rule: Why AI Never Runs Raw SQL Writes](#51-security-rule-why-ai-never-runs-raw-sql-writes)
-   - [5.2 How Tables, Enums & Prompts Connect (`Schema Grounding Catalog`)](#52-how-tables-enums--prompts-connect-schema-grounding-catalog)
-   - [5.3 Read Flow ("Check / Get Data"): Report Tools + Guarded Read-Only SQL](#53-read-flow-check--get-data-report-tools--guarded-read-only-sql)
-   - [5.4 Write Flow ("Add / Update Data"): Tool Calling + User Confirmation Card](#54-write-flow-add--update-data-tool-calling--user-confirmation-card)
-6. [TRAMSAPI & TRAMSUI Implementation Blueprint](#6-tramsapi--tramsui-implementation-blueprint)
-   - [6.1 Proposed Database Additions (`tb_trams_ai_*` + Catalog & RBAC Seeds)](#61-proposed-database-additions-tb_trams_ai_-catalog--rbac-seeds)
-   - [6.2 Proposed `TRAMSAPI` Files & API Endpoints (`/api/ai/*`)](#62-proposed-tramsapi-files--api-endpoints-apiai)
-   - [6.3 Proposed `TRAMSUI` Components, Services & Existing Page Hook Points](#63-proposed-tramsui-components-services--existing-page-hook-points)
-7. [API Payloads & Ready-to-Use Prompt Templates](#7-api-payloads--ready-to-use-prompt-templates)
-   - [7.1 `POST /api/ai/ocr/extract` Contract](#71-post-apiaiocextract-contract)
-   - [7.2 System Prompts & OCR JSON Prompts](#72-system-prompts--ocr-json-prompts)
-   - [7.3 Tool Definitions for Write Actions (`ChatGPT` / `Claude` / `DeepSeek` / `Gemini`)](#73-tool-definitions-for-write-actions-chatgpt--claude--deepseek--gemini)
-8. [Voice-to-Text (`en` / `ta` / `hi`), Privacy, Cost & Verification Checklist](#8-voice-to-text-en--ta--hi-privacy-cost--verification-checklist)
-9. [Phased Rollout Plan](#9-phased-rollout-plan)
+1. [Visual Architecture Overview (Color-Coded Flow)](#1-visual-architecture-overview-color-coded-flow)
+2. [Local-First Token Saving & AI Decision Flowchart](#2-local-first-token-saving--ai-decision-flowchart)
+3. [End-to-End Chat, Teaching & Zero-Token Replay Sequence](#3-end-to-end-chat-teaching--zero-token-replay-sequence)
+4. [Safe Write Confirmation & Meter OCR Flowchart](#4-safe-write-confirmation--meter-ocr-flowchart)
+5. [Multilingual Normalizer & Voice Assistant Pipeline](#5-multilingual-normalizer--voice-assistant-pipeline)
+6. [PostgreSQL AI Data Model (7 Tables — `tb_trams_ai_*`)](#6-postgresql-ai-data-model-7-tables--tb_trams_ai_)
+7. [Complete 24-Tool Allowlist & RBAC Permission Matrix](#7-complete-24-tool-allowlist--rbac-permission-matrix)
+8. [Multi-Provider Failover, Keep-Alive & Environment Configuration](#8-multi-provider-failover-keep-alive--environment-configuration)
+9. [API Endpoint Reference & Planned Extensions](#9-api-endpoint-reference--planned-extensions)
 
 ---
 
-## 1. Executive Summary & Core AI Objectives
-
-This specification defines how to upgrade **TRAMS** (`TRAMSAPI` + `TRAMSUI`) from manual form entry and static filtering into an **AI-assisted Fleet & Machinery ERP** while preserving 100% of existing multi-tenant security, RBAC permissions, sequential code generation (`JOB-XXXX`, `IMP-XXXX`, `TNT-XXXX`), AES-GCM encryption, and `DataAudit` diff logging.
-
-The architecture solves **two major requirements**:
-
-1. **Image-to-Input-Field Auto-Fill (OCR + Vision AI):**
-   - Upload or snap a photo directly inside existing TRAMS modals and auto-populate structured inputs:
-     - **Expense Bills / Fuel Slips / Garage Invoices** -> `ExpensesPage.tsx` (`tb_trams_expense`)
-     - **Odometer / Hour Meter Readings** -> `JobFormModal.tsx` (`tb_trams_job_vehicle_log`), `MaintenancePage.tsx` (`tb_trams_vehicle_maintenance_record`), and `VehiclesPage.tsx` (`tb_trams_vehicle`)
-     - **Driver Licence IDs (& Vehicle RC Plates)** -> `DriversPage.tsx` (`tb_trams_driver_operator_detail` + `tb_trams_user`) and `VehiclesPage.tsx` (`tb_trams_vehicle`)
-2. **Multi-Model AI Assistant Linked to TRAMS Tables & Prompts (SPA <-> API <-> DB):**
-   - Connect **ChatGPT (OpenAI)**, **Claude (Anthropic)**, **DeepSeek**, **Gemini (Google)**, or local **Ollama** through a single backend **AI Gateway** in `TRAMSAPI`.
-   - Ground the AI model with TRAMS's **36-table PostgreSQL schema**, **14 integer enums**, **lookup endpoints**, and **typed action tools** so users can type or speak (via existing `useVoiceInput.ts` in English, Tamil, or Hindi) to:
-     - **Check / Get Data** (e.g., overdue licenses, unsettled crew wages, diesel expenses by vehicle, revenue reports).
-     - **Add / Update Data** (e.g., create an expense from a prompt or bill image, log a meter reading, update driver profile) via a mandatory **Review & Confirm Card** in `TRAMSUI`.
-
----
-
-## 2. End-to-End AI System Architecture (SPA + .NET API + Multi-LLM Gateway)
-
-### Architecture Rule #1: API Keys & AI Orchestration Stay in `TRAMSAPI`
-Because `TRAMSUI` is a browser Single Page Application (`Vite` + `React`), placing OpenAI, Gemini, Claude, or DeepSeek API keys inside `VITE_*` variables would expose paid keys to anyone inspecting network traffic or bundled JS. All AI requests flow through `TRAMSUI` -> `TRAMSAPI` -> External LLM Provider -> `TRAMSAPI` Validation/Services -> PostgreSQL.
+## 1. Visual Architecture Overview (Color-Coded Flow)
 
 ```mermaid
 flowchart TB
-    subgraph UI["TRAMSUI SPA (React 18 + Vite + TypeScript)"]
-        FORM["Existing Modals\n(ExpensesPage, JobFormModal, DriversPage, MaintenancePage, VehiclesPage)"]
-        OCR_BTN["OcrScanButton + OcrScanModal\n(Camera/Upload + Compression + Confidence Review)"]
-        CHAT["AiAssistantDrawer / Command Bar\n(Voice Mic via useVoiceInput + Provider Picker + Confirm Card)"]
-        AI_SVC["src/services/ai.service.ts\n(Axios JWT + X-Tenant-Id + Accept-Language)"]
+    classDef ui fill:#ecfdf5,stroke:#059669,color:#064e3b,stroke-width:2px
+    classDef dotnet fill:#eff6ff,stroke:#2563eb,color:#1e3a8a,stroke-width:2px
+    classDef db fill:#f0fdfa,stroke:#0d9488,color:#134e4a,stroke-width:2px
+    classDef python fill:#f5f3ff,stroke:#7c3aed,color:#4c1d95,stroke-width:2px
+    classDef localai fill:#dcfce7,stroke:#16a34a,color:#14532d,stroke-width:2px
+    classDef cloud fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
+    classDef guard fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+
+    subgraph UI["TRAMSUI — React + Vite SPA"]
+        CHATUI["AiAssistantPage\n(Local-First Auto + Teach Local AI)"]:::ui
+        VOICE["Voice Studio\n(useAiVoiceAssistant + Siri/Gemini Overlay)"]:::ui
+        PHOTO["AiMeterPhotoModal\n(Hour Meter / Odometer / Fuel / Bill Review)"]:::ui
+        GOV["AiUsageAndGovernanceTab\n(Metrics, Audits, Training Rules)"]:::ui
     end
 
-    subgraph API["TRAMSAPI (.NET 10.0 Web API)"]
-        CTRL["AiController (/api/ai/*)\nApiControllerBase + RBAC + RateLimiter"]
-        OCR_ORCH["OcrExtractionService\n(Prompt Builder + Fuzzy Lookup Matcher + Validator)"]
-        CHAT_ORCH["AiAssistantService\n(Schema Catalog + Tool Router + Confirm Execution)"]
-        SQL_GUARD["ReadOnlySqlGuard\n(SELECT-only AST Check + Mandatory tenant_id & is_delete Filter)"]
-        GW["AiModelGateway (IAiProviderAdapter Registry)"]
+    subgraph API["TRAMSAPI — .NET 10 Security & Business Core"]
+        CTRL["AiController (/api/ai/*)\nJWT Auth + AiLimiter Rate Limit"]:::dotnet
+        PERM["AiPermissionChecker\nLive PostgreSQL Role & Menu Check"]:::dotnet
+        ORCH["AiChatService\nMulti-Hop Orchestrator + Recipe Metadata"]:::dotnet
+        TOOLS["AiToolRegistry + Executors\n(15 Read Tools + 9 Write Previews)"]:::dotnet
+        CONFIRM["AiWriteConfirmationService\nSingle-Use Token + Version Hash Lock"]:::dotnet
+        FEED["AiFeedbackUsageService\nAdmin Approval -> [LOCAL_SKILL] / [LOCAL_QA]"]:::dotnet
+        METER["AiMeterService\nPrivate Upload + Review Card Builder"]:::dotnet
+        WAKE["AiKeepAliveHostedService\nAuto Wake-Up Monitor (14 min cycle)"]:::dotnet
     end
 
-    subgraph PROVIDERS["Pluggable AI Models (Configured in Server / Tenant Config)"]
-        GEM["Google Gemini (Vision + Tools + JSON Schema)"]
-        OAI["OpenAI ChatGPT (GPT-4o / GPT-4.1 Vision + Tools)"]
-        CLD["Anthropic Claude (Claude Sonnet Vision + Tool Use)"]
-        DSK["DeepSeek (DeepSeek-V3 / Reasoner Tools & SQL)"]
-        OLL["Ollama / Local VLM (Qwen2.5-VL / Llama - Air-gapped Option)"]
+    subgraph STORAGE["Data & Media Storage"]
+        PG[("PostgreSQL\nBusiness Tables + 7 tb_trams_ai_* Tables")]:::db
+        CLD[("Cloudinary\nPrivate Signed Asset Storage")]:::db
     end
 
-    subgraph TRAMS_CORE["Existing TRAMS Application & Persistence"]
-        APP_SVC["Existing Application Services\n(ExpenseService, JobService, DriverService, VehicleService, MaintenanceService, ReportService)"]
-        DB[("PostgreSQL (trams schema)\n36 tb_trams_* Tables + DataAudit + ErrorLog")]
+    subgraph PY["TRAMSAI — Python FastAPI Engine (X-Internal-Service-Token)"]
+        NORM["Language Normalizer\n(EN / Tamil / Hindi / Tanglish + IST Dates)"]:::python
+        RAG["ApprovedRagStore\n(TRAMSAPI/Document Markdown Index)"]:::python
+        INJ["Security Guard\nInjection Neutralizer & Secret Redactor"]:::guard
+        LOCAL1["Stage 1: Local Learner\n(local-cache: [LOCAL_SKILL] & [LOCAL_QA] = 0 Tokens)"]:::localai
+        LOCAL2["Stage 2: LocalOllamaProvider\n(Self-Hosted Ollama = 0 External Tokens)"]:::localai
+        CLOUDF["Stage 3: Cloud ProviderRegistry\nGemini -> OpenAI -> Claude -> DeepSeek"]:::cloud
     end
 
-    FORM --> OCR_BTN --> AI_SVC
-    CHAT --> AI_SVC
-    AI_SVC -->|"HTTPS + Bearer JWT + X-Tenant-Id"| CTRL
-    CTRL --> OCR_ORCH
-    CTRL --> CHAT_ORCH
-    OCR_ORCH --> GW
-    CHAT_ORCH --> GW
-    GW --> GEM & OAI & CLD & DSK & OLL
-    OCR_ORCH -->|"Fuzzy Match Vehicles / Categories / Drivers"| APP_SVC
-    CHAT_ORCH -->|"Verified Writes & Reports (After User Confirm)"| APP_SVC
-    CHAT_ORCH -->|"Ad-Hoc Read Queries Only"| SQL_GUARD -->|"Read-Only Role + LIMIT 100"| DB
-    APP_SVC -->|"EF Core + Soft Delete + DataAudit"| DB
+    CHATUI & VOICE & PHOTO & GOV -->|"HTTPS Bearer JWT + X-Tenant-Id"| CTRL
+    CTRL --> PERM --> ORCH
+    CTRL --> CONFIRM
+    CTRL --> FEED
+    CTRL --> METER
+    WAKE -.->|"GET /health & /api/v1/warmup"| PY
+
+    ORCH <-->|"Multi-Hop JSON + Tool Outputs"| NORM
+    METER -->|"Uploaded Image Bytes"| CLD
+    METER -->|"POST /api/v1/ocr/meter"| INJ
+    ORCH --> TOOLS
+    TOOLS -->|"Authorized Reads & Confirmed Writes"| PG
+    FEED -->|"Approved Hints & Usage Logs"| PG
+    CONFIRM -->|"Executed Record + Audit Logs"| PG
+
+    NORM --> RAG --> LOCAL1
+    LOCAL1 -->|"Unmatched / Novel Query"| LOCAL2
+    LOCAL2 -->|"Disabled or Offline"| CLOUDF
 ```
 
----
-
-## 3. Part 1 — Image-to-Input-Field Auto-Fill (OCR + Vision AI Integration)
-
-### 3.1 Which OCR / AI Model Strategy to Use (Pure OCR vs. Vision LLM vs. Hybrid)
-
-In fleet and machinery operations, images are rarely clean office scans: petrol bunk bills are faded thermal strips, hour meters have glass glare and oil smudges, and Indian driving licences vary by state RTO layout.
-
-| Approach | How It Works | Accuracy on Indian Fleet Docs | Field Mapping Effort | Recommendation for TRAMS |
-|---|---|---|---|---|
-| **1. Pure Local OCR** (`Tesseract.js` / `PaddleOCR`) | Extracts raw plain text lines from pixels | Low–Medium on thermal slips, curved meter digits & glare | High — brittle Regex breaks when vendor changes layout | Use only for **offline pre-check** or quick fallback text extraction |
-| **2. Cloud Document OCR + LLM** (`Google Cloud Vision` / `Azure Document AI` -> LLM JSON) | Step 1 extracts OCR text + bounding boxes; Step 2 LLM maps text into JSON | High on multi-page printed invoices/PDFs | Low | Best if scanning large **PDF tax invoices** or archival batches |
-| **3. Direct Multimodal Vision AI** (`Gemini 2.5 Flash`, `GPT-4o` / `GPT-4.1-mini`, `Claude Sonnet`, `Qwen2.5-VL`) | Sends compressed image + TRAMS JSON schema prompt directly to a Vision LLM; gets typed JSON + confidence score back | **Very High** — understands receipt layout, distinguishes Odometer vs. Trip Meter, reads regional Tamil/Hindi/English bills & RTO DL cards | **Lowest** — outputs exact TRAMS DTO field names directly | **Primary Recommended Architecture for TRAMS** |
-
-> **Recommended Provider Split for OCR:**
-> - **Default Vision OCR Model:** `Gemini 2.5 Flash` or `GPT-4o-mini` / `GPT-4o` (fast, low cost per image, strong structured JSON output).
-> - **Important Note on DeepSeek:** Standard `deepseek-chat` / `deepseek-reasoner` APIs are **text-first models** (no general receipt/meter image input in the main chat API). If DeepSeek is selected as the main chat model, the `AiModelGateway` automatically routes `ocr_extraction` tasks to the tenant's configured **Vision-capable adapter** (Gemini / OpenAI / Claude / Qwen-VL) or converts image -> raw OCR text first before sending to DeepSeek.
+### Layer Color Guide
+- **Emerald / Mint Green:** User-facing SPA (`TRAMSUI`) and zero-token local execution (`local-cache` + optional `LocalOllamaProvider`).
+- **Cobalt Blue:** `.NET 10` identity, permission verification, write-proposal state machine, and business services.
+- **Deep Violet:** `Python FastAPI` orchestration, multilingual normalization, and RAG retrieval.
+- **Warm Amber:** External cloud AI failover chain (`Gemini -> OpenAI -> Claude -> DeepSeek`).
+- **Crimson Red:** Prompt-injection neutralization, secret redaction, and RBAC security blocks.
 
 ---
 
-### 3.2 Use Case 1: Expense Bill / Fuel Receipt / Service Invoice -> `ExpensesPage`
+## 2. Local-First Token Saving & AI Decision Flowchart
 
-**Target Frontend File:** `TRAMSUI/src/features/expenses/ExpensesPage.tsx` (`ExpenseFormState`)  
-**Target API & Entity:** `POST /api/expenses` (`CreateExpenseRequestDto` -> `TRAMSAPI.Domain.Entities.Expense` -> `trams.tb_trams_expense`)
+External cloud API tokens are paid and rate-limited. Every incoming chat message flows through a **3-Stage Token-Saving Funnel** inside [chat_service.py](file:///d:/workspace/NavShift/TRAMSAI/app/orchestrator/chat_service.py) before a single cloud token is spent:
 
-#### Exact Image-to-Field Mapping
-| Extracted Bill / Receipt Data | `ExpensesPage` Form Key (`ExpenseFormState`) | API DTO / DB Column (`tb_trams_expense`) | Transformation & Smart TRAMS Lookup Rule |
-|---|---|---|---|
-| Bill summary (e.g. `"Diesel 52.4L - HP Pump"`) | `title` | `Title` (`title`, `VARCHAR(150)`) | Auto-compose concise title (`Fuel / Repair / Toll + quantity/item`) if receipt lacks one |
-| Detected category keyword (`Fuel`, `Toll`, `Spare Parts`, `Lubricant`) | `expenseCategoryId` | `ExpenseCategoryId` (`expense_category_id`) | Fuzzy match against cached tenant/global `ExpenseCategory` list; show unmatched suggestion banner |
-| Invoice/bill date (`19/12/2026` or `19-Dec-26`) | `expenseDate` | `ExpenseDate` (`expense_date`, `DATE`) | Normalize into `YYYY-MM-DD` for UI `DatePicker`, converted via `toApiDateOnly` (`dd-MM-yyyy`) on submit |
-| Grand Total (`₹4,850.00`) | `amount` | `Amount` (`amount`, `NUMERIC(18,2)`) | Extract final payable total (not subtotal before GST unless specified); store `2` decimal places |
-| Paid via (`UPI`, `Cash`, `Card`, `Bank Transfer`, `Credit`) | `paymentMode` | `PaymentMode` (`payment_mode`, `VARCHAR(50)`) | Normalize into `PAYMENT_MODE_OPTIONS` (`Cash`, `UPI`, `Bank Transfer`, `Card`, `Credit`) |
-| Vehicle Reg No printed on bill (e.g. `TN01AB1234`) or Implement Code (`IMP-0004`) | `linkToAsset`, `assetType`, `vehicleId` / `implementAssetId` | `IsForVehicle`, `VehicleId`, `ImplementAssetId` | Normalize via uppercase strip (`TN01AB1234`) and match active `Vehicle.VehicleNumber` or `ImplementAsset.ImplementCode` |
-| Service bill linked to maintenance | `vehicleMaintenanceRecordId` | `VehicleMaintenanceRecordId` | Optional match suggestion if `vehicleId` matched and maintenance records exist on/near `expenseDate` |
-| Pump / Shop / Garage Name | `vendorName` | `VendorName` (`vendor_name`, `VARCHAR(150)`) | Trim to 150 chars |
-| Receipt / Invoice / GST Bill No | `billNumber` | `BillNumber` (`bill_number`, `VARCHAR(100)`) | Format via `formatUpperCodeInput(..., false)` |
-| Line items, fuel liters, rate/liter, GSTIN, odometer printed on slip | `description` | `Description` (`description`, `VARCHAR(500)`) | Summarize line items (e.g. `52.40L Diesel @ 92.55/L | GSTIN: ...`) within 500 chars |
+```mermaid
+flowchart TD
+    classDef start fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e,stroke-width:2px
+    classDef local fill:#dcfce7,stroke:#16a34a,color:#14532d,stroke-width:2px
+    classDef rbac fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+    classDef ollama fill:#d1fae5,stroke:#059669,color:#064e3b,stroke-width:2px
+    classDef cloud fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
+    classDef live fill:#eff6ff,stroke:#2563eb,color:#1e3a8a,stroke-width:2px
 
----
+    IN(["User Query Arrives in .NET -> Sent to Python"]) --> NORM["Normalize EN / TA / HI / Tanglish\nResolve Relative Dates (today / yesterday / tomorrow)"]:::start
+    NORM --> BYPASS{"preferred_provider starts with 'cloud:'?"}
 
-### 3.3 Use Case 2: Odometer / Hour Meter Reading -> `JobFormModal`, `MaintenancePage` & `VehiclesPage`
+    BYPASS -->|"No (Default Local-First Auto)"| MATCH{"Matches Tenant Approved\n[LOCAL_SKILL] or [LOCAL_QA]?"}
+    BYPASS -->|"Yes (Manual Cloud Re-Ask)"| OLL_CHK
 
-**Why Vision AI shines here:** Machine clusters show multiple numbers simultaneously — Total Odometer (`124850 km`), Trip A (`245.6`), Engine RPM (`1800`), Digital Clock (`10:42`), or JCB/Tractor **Engine Hour Meter** (`3421.5 hrs`). Pure OCR returns `"124850 245.6 10:42"` with no idea which is which. A Vision AI prompt inspects gauge labels (`ODO`, `HRS`, clock icon, decimal place in red tenth-digit wheel) and isolates the true meter reading.
+    MATCH -->|"Matched [LOCAL_QA] Static Answer"| QA_OUT["Return Verified Answer\nprovider = local-cache | 0 Cloud Tokens"]:::local
 
-#### Exact Image-to-Field Mapping Across 3 TRAMS Forms
+    MATCH -->|"Matched [LOCAL_SKILL] Tool Recipe"| SAFE{"Safety Checks Pass?\n1. Tool in permitted_tools\n2. Scope matches (day vs week/month)\n3. No unseen customer/item entities"}
+    SAFE -->|"Unauthorized Role (High Confidence)"| DENY["Return status = denied\n0 Cloud Tokens | Zero Data Leak"]:::rbac
+    SAFE -->|"Scope or Entity Changed"| OLL_CHK
+    SAFE -->|"All Safety Guards Pass"| HOP0["Emit Parameterized Tool Call\nSubstitute {yesterday}/{today}, Vehicle Plate & Safe Number"]:::local
 
-| TRAMS Screen | Target Form Field(s) | API DTO / Table (`tb_trams_*`) | Specific Behavior & Validation Guardrails |
-|---|---|---|---|
-| **1. Dispatch Jobs** (`TRAMSUI/src/features/jobs/JobFormModal.tsx`) | `vehicleLogs[i].startReading` or `vehicleLogs[i].endReading` | `UpsertJobVehicleLogRequest.StartReading` / `EndReading` -> `tb_trams_job_vehicle_log` | Call existing `handleReadingChange(logIdx, field, numericValue)` so `JobBillingItem.quantity` auto-calculates `(EndReading - StartReading)` respecting `MinUnits`! Validate `newReading >= lastEndReading` (from `GET /api/jobs/vehicle-setup`). |
-| **2. Maintenance** (`TRAMSUI/src/features/maintenance/MaintenancePage.tsx`) | `serviceReading` (and optional `nextServiceReading`) | `CreateVehicleMaintenanceRecordRequest.ServiceReading` -> `tb_trams_vehicle_maintenance_record` | Fill `serviceReading` from current meter photo; optionally suggest `nextServiceReading` if sticker/tag photo includes `"Next Service Due at XXXXX km/hrs"`. |
-| **3. Fleet Vehicles** (`TRAMSUI/src/features/vehicles/VehiclesPage.tsx`) | `currentKilometers` | `Vehicle.CurrentKilometers` -> `tb_trams_vehicle` | Update vehicle's baseline odometer/hour reading on onboarding or inspection. |
+    HOP0 --> DOTLIVE[".NET Executes Tool LIVE Against PostgreSQL\n(Read Summary OR Write Confirmation Card)"]:::live
+    DOTLIVE -->|"Read Tool Hop 1"| FMT["local_learner.format_tool_outputs_locally\nFormats Live Rupee Totals & Rows Locally = 0 Cloud Tokens"]:::local
 
-**Meter Sanity Checks (Backend + UI Before Filling):**
-- Reject or flag low-confidence / anomalous jumps (e.g., if `Vehicle.CurrentKilometers = 12,450` and OCR reads `124,500` or `1,245`, highlight amber warning: *"Extracted 124500 differs sharply from last recorded 12450 — please verify cropped meter photo"*).
-- Detect `Hours` vs `Kilometers` visually (`HRS`, decimal `0.1h` digit, hour-glass icon -> `UnitsType.Hours` vs `KM` -> `UnitsType.Kilometers`).
+    MATCH -->|"No Match Yet"| OLL_CHK{"LOCAL_LLM_ENABLED = true\nand Ollama Online?"}
+    OLL_CHK -->|"Yes"| OLL_RUN["Stage 2: LocalOllamaProvider (/api/chat)\n0 External Cloud Tokens"]:::ollama
+    OLL_RUN -->|"Fails / Offline + Failover On"| CLOUD_RUN["Stage 3: Cloud ProviderRegistry\nGemini -> OpenAI -> Claude -> DeepSeek"]:::cloud
+    OLL_CHK -->|"No (Default Cloud Render Mode)"| CLOUD_RUN
 
----
-
-### 3.4 Use Case 3: Driver Licence ID (+ Vehicle RC Plate) -> `DriversPage` & `VehiclesPage`
-
-**Target Frontend File:** `TRAMSUI/src/features/drivers/DriversPage.tsx`  
-**Target API & Entities:** `POST /api/drivers` (`CreateDriverOperatorRequest` -> `tb_trams_driver_operator_detail`) and optionally `POST /api/users` (`CreateUserRequest` -> `tb_trams_user`)
-
-#### Exact Driver Licence Image-to-Field Mapping
-| Extracted DL Card Field | `DriversPage` / `User` Target | API DTO / DB Column | Smart Mapping & Normalization Rules |
-|---|---|---|---|
-| DL Number (`TN01 20200012345` or `TN-01-2020-0012345`) | `DriversPage`: `licenseNo` | `CreateDriverOperatorRequest.LicenseNo` -> `tb_trams_driver_operator_detail.license_no` | Normalize via `formatUpperCodeInput(val, true)` & validate against existing `validateLicenseNo`; max 50 chars |
-| Validity Date (**TR / Transport Expiry** if present, else **NT**) | `DriversPage`: `licenseExpiryDate` | `CreateDriverOperatorRequest.LicenseExpiryDate` -> `tb_trams_driver_operator_detail.license_expiry_date` | Commercial/heavy machinery drivers hold both `NT` (Non-Transport) and `TR` (Transport) expiry dates. AI prompt explicitly prioritizes **TR validity** (if listed) and returns both `transportExpiryDate` & `nonTransportExpiryDate` so user can review |
-| Vehicle Classes (`HMV`, `HTV`, `TRANS`, `LMV-TR`, `MCWG`, `TRACTOR`) | `DriversPage`: `specialization` | `CreateDriverOperatorRequest.Specialization` -> `tb_trams_driver_operator_detail.specialization` | Map classes into human-readable summary (e.g., `"HMV / Transport Vehicle (TR)"`) within 100 chars |
-| Issue Date (`DOI`) | Helps estimate `experienceYears` | `CreateDriverOperatorRequest.ExperienceYears` | Calculate `Math.floor(yearsSinceFirstIssue)` **as a pre-fill suggestion** (labeled *"Estimated from DL issue date"*) |
-| Holder Full Name & Address | Match existing `userId` OR pre-fill Quick-Create User | `User.Name`, `User.Address` -> `tb_trams_user` | Fuzzy match extracted `holderName` against `users` dropdown (`DriversPage`); if no `User` exists yet, offer inline **"Create User + Driver Profile"** modal pre-filled with `name` and `address` |
-
-#### Bonus Extension: Vehicle RC Card / Number Plate Photo -> `VehiclesPage.tsx`
-- Extracts `vehicleNumber` (normalized via `formatVehicleNumberInput` + `validateIndianVehicleNumber`), `modelName`, `manufacturingYear`, `fuelName` (matched to `fuelTypeId`), and `brandName` (matched to `vehicleBrandId`).
-
----
-
-### 3.5 TRAMSUI Image Upload, Compression & Field-Fill UX
-
-Never auto-save OCR results directly into PostgreSQL without user confirmation. Follow this **4-step Safe Auto-Fill Flow** matching TRAMS's existing modal design (`ExpensesPage`, `JobFormModal`, `CrudPanel`):
-
-1. **Trigger Button Inside Modal:** Place a `<OcrScanButton documentType="expense_bill" />` / `"Scan Image to Fill"` banner at the top of the Create/Edit modal (right alongside `DraftNoticeBanner`), supporting:
-   - Desktop drag-and-drop / file picker (`JPG`, `PNG`, `WEBP`, `PDF` page-1 render)
-   - Mobile camera capture (`<input type="file" accept="image/*" capture="environment" />`)
-2. **Client-Side Pre-Processing (`imageCompress.ts`):**
-   - Resize longest edge to `1400px–1600px` and re-encode to JPEG (`0.85` quality) in browser `<canvas>` — cuts payload from `6 MB` mobile photos down to `~180–350 KB` while preserving readable receipt text and fixing EXIF rotation.
-3. **Extraction + Fuzzy Lookup Resolution:**
-   - Send image to `POST /api/ai/ocr/extract` with context (`documentType`, optional `vehicleId` / `fieldTarget: "startReading" | "endReading"`).
-   - Backend runs Vision AI JSON extraction and resolves tenant IDs (`expenseCategoryId`, `vehicleId`, `userId`) using tenant-scoped queries.
-4. **Interactive Field-Fill Preview (`OcrReviewPanel`):**
-   - Show side-by-side thumbnail + extracted field list with confidence badges (`High >= 0.85` green, `Medium 0.60–0.84` amber, `Low < 0.60` red) and checkboxes per field.
-   - Clicking **"Apply to Form"** populates the modal state (`setForm(prev => ...)`), marks AI-filled fields with a subtle `"AI Filled"` badge, and lets the user edit anything before hitting **Submit**.
-
----
-
-## 4. Part 2 — Multi-Provider AI Integration (ChatGPT, Claude, DeepSeek, Gemini, Ollama)
-
-To avoid vendor lock-in and let organizations choose models based on **cost, speed, accuracy, or on-premise privacy**, `TRAMSAPI` introduces a unified **Multi-Provider AI Gateway**.
-
-### 4.1 Provider Capability & Protocol Comparison
-
-| Provider Key | Recommended Models | API Endpoint & Auth Header | Vision (OCR Images) | Tool Calling / Function Calling | Best Role in TRAMS |
-|---|---|---|---|---|---|
-| **`gemini`** | `gemini-2.5-flash` (fast/OCR), `gemini-2.5-pro` (complex reasoning) | `generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (`x-goog-api-key`) | **Yes** (`inlineData` base64) | **Yes** (`functionDeclarations` + `responseSchema`) | **Best default all-rounder** — cheapest high-accuracy OCR for bills/meters/DLs + native multilingual (`en`/`ta`/`hi`) |
-| **`openai`** (ChatGPT) | `gpt-4o-mini` (fast), `gpt-4o` / `gpt-4.1` (high accuracy) | `api.openai.com/v1/chat/completions` (`Authorization: Bearer`) | **Yes** (`image_url` data URI) | **Yes** (`tools` + strict `json_schema`) | Top-tier structured JSON reliability & complex multi-tool orchestration |
-| **`claude`** (Anthropic) | `claude-sonnet-4-20250514` / `claude-3-5-haiku` | `api.anthropic.com/v1/messages` (`x-api-key`, `anthropic-version`) | **Yes** (image content block) | **Yes** (`tool_use` blocks + strict schemas) | Strongest nuanced reasoning over payroll rules, reports & careful confirmation prompts |
-| **`deepseek`** | `deepseek-chat` (`DeepSeek-V3`), `deepseek-reasoner` (`R1`) | `api.deepseek.com/chat/completions` (`Authorization: Bearer`, OpenAI-compatible) | **Limited / Separate** (`deepseek-chat` API is text+tools; no standard receipt vision) | **Yes** (OpenAI-compatible `tools` on `deepseek-chat`) | Ultra-low-cost **Prompt-to-Query / Text Assistant / Tool Router**; auto-fallback to Vision provider for images |
-| **`ollama`** (Self-Hosted / OpenAI-compat) | `qwen2.5-vl` (vision), `qwen2.5:14b` / `llama3.3` (tools) | `http://localhost:11434/v1/chat/completions` | **Yes** (`qwen2.5-vl`, `llama3.2-vision`) | **Model-dependent** | Zero external data egress for strict enterprise/on-prem deployments |
-
----
-
-### 4.2 Unified Provider Adapter Pattern (`IAiProviderAdapter` & `IAiModelGateway`)
-
-All provider differences (headers, message format, image attachment encoding, tool declaration syntax, token usage fields) are encapsulated inside `TRAMSAPI.Infrastructure/Services/AI/`:
-
-```csharp
-// TRAMSAPI.Application/Interfaces/AI/IAiModelGateway.cs
-public interface IAiProviderAdapter
-{
-    string ProviderKey { get; } // "gemini" | "openai" | "claude" | "deepseek" | "ollama"
-    bool SupportsVision(string modelName);
-    bool SupportsToolCalling(string modelName);
-
-    Task<AiCompletionResponse> CompleteAsync(
-        AiCompletionRequest request,
-        AiProviderCredentials credentials,
-        CancellationToken ct = default);
-}
-
-public interface IAiModelGateway
-{
-    Task<AiCompletionResponse> ExecuteAsync(
-        long tenantId,
-        AiTaskPurpose purpose,          // OcrExtraction | AssistantChat | SqlGeneration
-        string? preferredProvider,      // Optional override from UI dropdown ("gemini", "openai", "claude", "deepseek")
-        AiCompletionRequest request,
-        CancellationToken ct = default);
-}
+    CLOUD_RUN --> CLOUD_LIVE[".NET Executes Tools LIVE -> Cloud Formats Reply"]:::live
+    CLOUD_LIVE --> LEARN["Save tool recipe draft in AiMessage.MetadataJson\nUser / Admin Clicks 'Teach Local AI' -> Next Repeat Costs 0 Tokens"]:::local
 ```
 
-#### Smart Capability Routing Inside `AiModelGateway`
-1. If user picks **Gemini / ChatGPT / Claude**: `AiModelGateway` executes both **OCR Vision** and **Chat/Tool Calling** on that provider.
-2. If user picks **DeepSeek** for chat, `AssistantChat` & `SqlGeneration` run on `deepseek-chat`. If that user uploads an **image** in the same chat or uses an OCR scanner button, `AiModelGateway` checks `SupportsVision()` — since `deepseek-chat` doesn't support Vision input, it automatically uses the configured fallback Vision provider (e.g., `gemini-2.5-flash` or `gpt-4o-mini` or `qwen2.5-vl`), returns structured extracted data, and hands the context back seamlessly to DeepSeek!
+> [!TIP]
+> **Why Live Numbers Stay 100% Fresh:** Even when a query hits `local-cache`, TRAMS **never serves yesterday's rupee total from cache**. Instead, `[LOCAL_SKILL]` stores a parameterized *tool recipe* (for example `search_expenses` with `{"fromDate": "{yesterday}", "toDate": "{yesterday}"}`). Every replay runs live against PostgreSQL inside `.NET` with the active caller's tenant and RBAC restrictions!
 
 ---
 
-## 5. Part 3 — Linking TRAMS Tables + Prompts ("Check / Get Data" & "Add / Update Data")
-
-Look at what happens when a user opens the **TRAMS AI Assistant** in `TRAMSUI` and asks:
-- *"Check all unsettled driver wages for March and show total pending"* (**GET / Check**)
-- *"Which vehicles are near their next maintenance reading?"* (**GET / Check**)
-- *"Add a ₹2,200 diesel expense for TN01AB1234 today paid via UPI"* (**ADD / Mutate**)
-
-### 5.1 Security Rule: Why AI Never Runs Raw SQL Writes
-
-> **CRITICAL RULE:** Never allow any LLM (ChatGPT, Claude, DeepSeek, Gemini, or Ollama) to execute raw `INSERT`, `UPDATE`, or `DELETE` SQL directly against PostgreSQL.
-
-Why? Direct SQL writes bypass core TRAMS invariants:
-1. **Multi-Tenancy (`tenant_id`) & Soft Delete (`is_delete`):** An unconstrained write could leak or corrupt another tenant's rows.
-2. **Row-Level Audit Trail (`tb_trams_data_audit`):** `ApplicationDbContext.SaveChangesAsync` automatically computes old/new JSON diffs and redacts `PasswordHash`, `AccountNo`, `OtpHash`. Raw SQL skips `DataAudit`.
-3. **Sequential Advisory Locks (`pg_advisory_xact_lock`):** `TNT-XXXX`, `JOB-XXXX`, and `IMP-XXXX` require application service lock sequences.
-4. **Domain Validation & Calculations:** `JobService` recalculates totals & updates `Vehicle.CurrentKilometers`; `AmountTallyService` sets `JobCrewAssignment.IsSettled = true` and guards against duplicate crew settlements; `AccountNumberProtector` AES-GCM encrypts `AccountNo`.
-
-**Therefore:**
-- **ALL Adds / Updates (Writes)** MUST go through **Typed AI Tool Calls -> User Confirmation -> Existing `TRAMSAPI.Application` Services**.
-- **Checks / Queries (Reads)** use **Tier-1 Report/Service Tools** first, with **Tier-2 Guarded Read-Only SQL** only for flexible analytical questions.
-
----
-
-### 5.2 How Tables, Enums & Prompts Connect (`Schema Grounding Catalog`)
-
-AI models cannot reliably query or write TRAMS data unless they know **exact table names (`tb_trams_*`), column meanings, foreign keys, and all 14 integer enum values**. Instead of dumping raw `.cs` files on every request, `TRAMSAPI` builds a compact, versioned **TRAMS Schema & Prompt Context** cached in `IMemoryCache` (similar to `VersionedCacheHelper` + `tb_trams_table_list`).
-
-#### TRAMS 5-Domain Table & Prompt Link Map
-| Domain Group | Key TRAMS Tables Linked (`tb_trams_*`) | Key Enums Linked (`int` -> Label) | Linked Read Tools / Read Views | Linked Write Tools (Service Calls) |
-|---|---|---|---|---|
-| **Fleet & Implements** | `vehicle`, `vehicle_type`, `vehicle_category`, `vehicle_brand`, `fuel_type`, `implement_asset`, `implementation_master` | `Status` (`1=Active..5=Assigned`), `OwnerShipType` (`1=Own,2=Rental,3=Lease`) | `search_vehicles`, `get_implement_assets`, `get_vehicle_setup` | `update_vehicle_reading`, `create_vehicle` |
-| **Drivers & Identity** | `driver_operator_detail`, `user`, `user_role_mapping`, `role`, `tenant_master` | — | `search_drivers`, `get_expiring_licenses`, `search_users` | `create_driver_profile`, `update_driver_profile` |
-| **Jobs, Rates & Billing** | `job`, `job_vehicle_log`, `job_billing_item`, `job_crew_assignment`, `rate_card`, `rate_card_item`, `additional_job`, `job_payment` | `JobStatusType` (`1=Scheduled..4=Cancelled`), `UnitsType` (`1=Hours..10=Fixed`), `ChargeType` (`1..6`), `CrewRoleType` (`1..5`), `SettlementType` (`1..2`) | `search_jobs`, `get_job_details`, `get_rate_cards`, `get_pending_job_payments` | `create_job`, `add_waiting_charge`, `record_job_payment` |
-| **Maintenance & Expenses** | `expense`, `expense_category`, `vehicle_maintenance_record`, `maintenance_type` | — | `search_expenses`, `get_expense_summary`, `get_upcoming_maintenance` | `create_expense`, `create_maintenance_record` |
-| **Financials & Payroll** | `salary_config`, `amount_tally`, `account_number` *(masked only)* | `SalaryBasisType` (`1..10`), `TransactionType` (`1..6`) | `get_unsettled_crew`, `get_monthly_proration`, `get_financial_report`, `get_driver_payroll_report` | `settle_crew_wage`, `create_salary_config` |
-| **System & Security *(Restricted)*** | `data_audit`, `error_log`, `user_login_history`, `table_list`, `user_otp_verification` | `AuditActionType`, `EventType`, `HttpMethodType`, `Purpose` | **Blocked for normal tenants**; only `data_audit`/`error_log`/`login_history` read tools allowed for **active system `Developer`** | **Read-only** (never AI-writable) |
-
-#### Mandatory Column Redaction Rules in Schema Prompt
-Even in read prompts, the schema generator **explicitly excludes**:
-- `tb_trams_user.password_hash`, `profile_image`
-- `tb_trams_user_otp_verification.otp_hash`
-- `tb_trams_account_number.account_no` (encrypted AES-GCM string — expose only masked `CONCAT('****', nonencrypted)`!)
-- `tb_trams_ai_provider_config.encrypted_api_key`
-
----
-
-### 5.3 Read Flow ("Check / Get Data"): Report Tools + Guarded Read-Only SQL
+## 3. End-to-End Chat, Teaching & Zero-Token Replay Sequence
 
 ```mermaid
 sequenceDiagram
-    actor User as Fleet Manager (TRAMSUI)
-    participant API as AiAssistantService (.NET)
-    participant AI as Selected LLM (DeepSeek/Gemini/GPT/Claude)
-    participant Svc as Report / Operations Services
-    participant Guard as ReadOnlySqlGuard
-    participant PG as PostgreSQL (trams schema)
+    actor Admin as "Admin / Fleet Manager"
+    participant UI as "TRAMSUI (React)"
+    participant DOTNET as "TRAMSAPI (.NET 10)"
+    participant DB as "PostgreSQL"
+    participant PY as "TRAMSAI (Python)"
+    participant CLOUD as "Cloud LLM (Gemini/OpenAI/Claude/DeepSeek)"
 
-    User->>API: "Which vehicles spent more than ₹10,000 on fuel this month?"
-    API->>AI: System Prompt (36-Table Catalog + Enums) + Available Read Tools + User Prompt
-    alt Tier 1: Structured Read Tool Fits
-        AI-->>API: Tool Call: run_analytics_or_expense_query / get_expense_summary(...)
-        API->>Svc: Execute service with JWT tenant_id & RBAC check
-        Svc->>PG: Parameterized EF/SQL query
-        PG-->>API: Grounded JSON rows
-    else Tier 2: Custom Ad-Hoc Analytical Question
-        AI-->>API: Tool Call: execute_readonly_sql(sql, explanation)
-        API->>Guard: Validate SELECT-only + No forbidden tables/cols + Enforce tenant_id & is_delete = false + LIMIT 100
-        Guard->>PG: SET TRANSACTION READ ONLY (Timeout 5s)
-        PG-->>API: Result rows (max 100)
+    rect rgb(254, 249, 195)
+        Note over Admin,CLOUD: Phase 1 — Novel Query Discovered via Cloud AI
+        Admin->>UI: "Nethu vehicle expense evlo?"
+        UI->>DOTNET: POST /api/ai/chat (preferredProvider="auto")
+        DOTNET->>DB: Fetch Live RBAC Snapshot + Top 20 Approved Feedback Hints
+        DOTNET->>PY: POST /api/v1/chat/turn (permitted_tools, hints, IST reference_date)
+        PY->>PY: local-cache check -> no matching [LOCAL_SKILL] yet
+        PY->>CLOUD: Complete chat turn with RAG docs + allowlisted tool schemas
+        CLOUD-->>PY: ToolCall search_expenses(fromDate="2026-12-25", toDate="2026-12-25")
+        PY-->>DOTNET: status="tool_calls" + token usage metrics
+        DOTNET->>DB: Execute search_expenses LIVE (TenantId filtered)
+        DOTNET->>PY: Hop 1: /api/v1/chat/turn with live ToolRoundOutputs
+        PY->>CLOUD: Summarize live DB result
+        CLOUD-->>PY: "Nethu total vehicle expense Rs 1,850."
+        DOTNET->>DB: Persist AiMessage.MetadataJson (learnedSkill w/ {yesterday}) + AiUsageLog
+        DOTNET-->>UI: Show reply + "Teach Local AI" button
     end
-    API->>AI: Tool Result Data
-    AI-->>API: Concise answer + structured Markdown/Table summary
-    API-->>User: Renders answer card + tabular data + "Export CSV" option
-```
 
-#### `ReadOnlySqlGuard` Mandatory Safety Rules (Defense-in-Depth)
-Before any AI-generated `SELECT` executes:
-1. **RBAC Pre-Check:** User must have `View` permission on every table referenced in the query (e.g., cannot ask AI for `tb_trams_amount_tally` if user lacks `financials:View`, and cannot query `tb_trams_data_audit` unless active system `Developer`).
-2. **AST / Lexer Validation:** Parse with `Npgsql` / SQL parser or strict token analyzer:
-   - Single statement only (reject `;` followed by another token, reject SQL comments `--` / `/* */` inside query literals where unsafe).
-   - Must start with `SELECT` or `WITH ... SELECT`.
-   - Reject `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `ALTER`, `TRUNCATE`, `CREATE`, `GRANT`, `REVOKE`, `COPY`, `CALL`, `DO`, `pg_read_file`, `pg_sleep`, `dblink`, `lo_*`.
-   - Whitelist schema `trams.` and allowed `tb_trams_*` tables only (block `pg_catalog`, `information_schema`, `tb_trams_user_otp_verification`).
-3. **Mandatory Tenant & Soft-Delete Enforcement:** Every referenced `tb_trams_*` table must be wrapped/checked so `tenant_id = @tenantId` (or `(tenant_id = @tenantId OR tenant_id = 0)` for shared masters) and `is_delete = false` (for `ISoftDeletable` tables) are guaranteed — cleanest approach is **PostgreSQL Row-Level Security (RLS) + restricted read-only DB role (`trams_ai_readonly`)** using `SET LOCAL app.current_tenant_id = ...` inside a read-only transaction!
-4. **Caps:** Force `LIMIT 100` max and `CommandTimeout = 5` seconds.
+    rect rgb(219, 234, 254)
+        Note over Admin,DB: Phase 2 — User Confirm & Admin Promotion to Local AI
+        Admin->>UI: Click "Teach Local AI" (or ThumbsUp + Save to Local AI)
+        UI->>DOTNET: POST /api/ai/feedback (saveAsLocalSkill=true, messageId)
+        DOTNET->>DOTNET: AiPermissionChecker verifies ai_usage:Edit or settings:Edit
+        Note right of DOTNET: Unprivileged users stay Pending;\nAdmins activate immediately!
+        DOTNET->>DB: Save [LOCAL_SKILL]{"kind":"tool_recipe",...} as Approved in tb_trams_ai_feedback
+    end
 
----
-
-### 5.4 Write Flow ("Add / Update Data"): Tool Calling + User Confirmation Card
-
-Never let a prompt mutate data silently on the first turn. Always enforce a **2-phase Prepare -> Confirm** protocol:
-
-1. **User Prompt (Text, Voice, or Uploaded Image):**  
-   *"Add ₹1,850 diesel expense for TN01AB1234 today paid via UPI at IndianOil."*
-2. **AI Preparation Turn (`POST /api/ai/chat`):**
-   - AI calls read-only lookup tools (`lookup_vehicle("TN01AB1234")`, `lookup_expense_categories()`) to discover `vehicleId = 12` and `expenseCategoryId = 3`.
-   - AI calls write-intent tool `propose_create_expense(...)`.
-   - **Important:** `AiAssistantService` **does NOT insert yet**! It validates the DTO (`Validator.TryValidateObject`), checks RBAC (`canAction("expenses", "Create")`), creates a short-lived signed `PendingActionToken` (in `IMemoryCache`, 5-min TTL, bound to `tenantId + userId`), and returns an **`AiActionPreviewDto`** to `TRAMSUI`.
-3. **UI Confirmation Card (`TRAMSUI`):**
-   - Shows a clear card:
-     - **Action:** `Create Expense (tb_trams_expense)`
-     - **Fields:** Title: `Diesel Refill`, Category: `Fuel (#3)`, Vehicle: `TN01AB1234 (#12)`, Date: `21-12-2026`, Amount: `₹1,850.00`, Mode: `UPI`, Vendor: `IndianOil`
-     - **Buttons:** `[Edit in Full Form]` | `[Confirm & Save]` | `[Cancel]`
-4. **Execution Turn (`POST /api/ai/actions/confirm`):**
-   - User clicks **Confirm & Save**.
-   - Backend validates `PendingActionToken` (`tenantId` + `userId` match), re-verifies RBAC permission, calls **`IExpenseService.CreateAsync(dto)`**, returns saved `ExpenseDto`, and logs `DataAudit` automatically!
-
----
-
-## 6. TRAMSAPI & TRAMSUI Implementation Blueprint
-
-### 6.1 Proposed Database Additions (`tb_trams_ai_*` + Catalog & RBAC Seeds)
-
-When implementing this feature (next migration `#19`), keep naming aligned with existing `tb_trams_*` PostgreSQL conventions (`trams` schema, `snake_case`, `BIGINT` identity PK, UTC `TIMESTAMPTZ`, `ISoftDeletable` where appropriate):
-
-1. **`tb_trams_ai_provider_config` (`AiProviderConfig`)**
-   - `ai_provider_config_id` (`BIGINT PK`), `tenant_id` (`BIGINT NOT NULL`, `0` = global default), `provider_key` (`VARCHAR(30)` — `gemini`/`openai`/`claude`/`deepseek`/`ollama`), `display_name` (`VARCHAR(100)`), `default_chat_model` (`VARCHAR(100)`), `default_vision_model` (`VARCHAR(100)`), `api_base_url` (`VARCHAR(255) NULL`), `encrypted_api_key` (`VARCHAR(512) NULL`, encrypted with AES-GCM via `IAccountNumberProtector`-style protector, optional when env key is used), `supports_vision` (`BOOLEAN`), `supports_tools` (`BOOLEAN`), `is_default` (`BOOLEAN`), `is_active` (`BOOLEAN`), audit columns + `is_delete`.
-2. **`tb_trams_ai_prompt_template` (`AiPromptTemplate`)**
-   - `ai_prompt_template_id` (`BIGINT PK`), `tenant_id` (`BIGINT NOT NULL`, `0` = system), `template_key` (`VARCHAR(80) UNIQUE`), `menu_key` (`VARCHAR(100) NULL`), `target_tables` (`VARCHAR(500)`), `purpose` (`VARCHAR(30)` — `ocr`/`read_query`/`write_tool`), `system_prompt` (`TEXT NOT NULL`), `json_schema` (`TEXT NULL`), `version` (`INTEGER`), `is_active` (`BOOLEAN`), audit columns + `is_delete`.
-3. **`tb_trams_ai_interaction_log` (`AiInteractionLog`)**
-   - `ai_interaction_log_id` (`BIGINT PK`), `tenant_id` (`BIGINT NOT NULL`), `user_id` (`BIGINT NOT NULL`), `provider_key` (`VARCHAR(30)`), `model_name` (`VARCHAR(100)`), `feature_type` (`VARCHAR(40)` — `ocr_expense`/`ocr_meter`/`ocr_license`/`assistant_chat`/`action_confirm`), `prompt_summary` (`VARCHAR(500) NULL` — sanitized, no raw images/PII), `executed_tools` (`VARCHAR(500) NULL`), `input_tokens` (`INTEGER`), `output_tokens` (`INTEGER`), `latency_ms` (`INTEGER`), `status` (`VARCHAR(30)`), `created_at` (`TIMESTAMPTZ NOT NULL`).
-
-**Sync Existing Seeds:**
-- Add the 3 new table names to `TableListSeedData.cs`.
-- Add new permissions to `MenuSeedData.cs` (e.g., `ai_assistant` and `ai_ocr_scanner` with `View` and `Create` actions, plus `ai_provider_settings` marked `IsSystemMenu = true` or `Owner`-configurable).
-
----
-
-### 6.2 Proposed `TRAMSAPI` Files & API Endpoints (`/api/ai/*`)
-
-Follow TRAMS's 4-project Clean Architecture layout (`Domain` -> `Application` -> `Infrastructure` -> `Web`):
-
-| Layer | Proposed New Folder / Files | Responsibility |
-|---|---|---|
-| `TRAMSAPI.Domain` | `Entities/AI/` (`AiProviderConfig.cs`, `AiPromptTemplate.cs`, `AiInteractionLog.cs`) + `Enums/AiEnums.cs` (`AiProviderType`, `OcrDocumentType`) | Pure domain entities & enums |
-| `TRAMSAPI.Application` | `DTOs/AI/AiDtos.cs`, `Interfaces/AI/` (`IAiModelGateway.cs`, `IAiProviderAdapter.cs`, `IOcrExtractionService.cs`, `IAiAssistantService.cs`, `IReadOnlySqlExecutor.cs`), `Services/AI/` (`OcrExtractionService.cs`, `AiAssistantService.cs`, `TramsSchemaPromptBuilder.cs`) | Business orchestration, DTO mapping, lookup matching, pending action signing, prompt grounding |
-| `TRAMSAPI.Infrastructure` | `Persistence/Configurations/AI/*`, `Repositories/AiRepository.cs`, `Services/AI/` (`GeminiAdapter.cs`, `OpenAiAdapter.cs`, `ClaudeAdapter.cs`, `DeepSeekAdapter.cs`, `OllamaAdapter.cs`, `AiModelGateway.cs`, `ReadOnlySqlGuard.cs`) | `HttpClient` provider adapters, EF configurations, read-only SQL execution & validation |
-| `TRAMSAPI.Web` | `Controllers/AI/AiController.cs`, `Program.cs` (add `"AiLimiter"` rate limit policy e.g. `20 req/min/user`, max request body size for image uploads) | REST endpoints & Swagger specs |
-
-#### Endpoint Catalog (`AiController` -> `[Route("api/ai")]`)
-| Method & Route | Auth / RBAC | Purpose |
-|---|---|---|
-| `GET /api/ai/providers` | Authenticated | Lists active AI providers & models available to current tenant (without returning API keys) |
-| `POST /api/ai/ocr/extract` | Authenticated + target menu `Create`/`Edit` check | Accepts `multipart/form-data` (`image`, `documentType`, optional `vehicleId`/`targetField`) -> returns structured JSON fields + matched TRAMS IDs + per-field confidence |
-| `POST /api/ai/chat` | `ai_assistant:View` | Sends prompt + optional `providerKey` + conversation history -> runs read tools / guarded SQL or returns `PendingActionPreview` for writes |
-| `POST /api/ai/actions/confirm` | Target entity `Create`/`Edit` RBAC | Validates signed `pendingActionToken` + user-adjusted payload -> executes existing `TRAMSAPI.Application` service |
-| `GET /api/ai/schema-catalog` | Authenticated | Returns curated 36-table + 14-enum prompt catalog visible for current user's role |
-| `GET /api/ai/logs` | Active system `Developer` (or tenant `Owner`) | Inspects usage, token consumption, latency, and OCR/chat outcomes |
-
----
-
-### 6.3 Proposed `TRAMSUI` Components, Services & Existing Page Hook Points
-
-| Layer | Proposed File / Update | Purpose |
-|---|---|---|
-| Service | `TRAMSUI/src/services/ai.service.ts` | Calls `/api/ai/providers`, `/api/ai/ocr/extract` (`multipart/form-data`), `/api/ai/chat`, `/api/ai/actions/confirm` |
-| Reusable OCR UI | `TRAMSUI/src/utils/imageCompress.ts`, `TRAMSUI/src/components/common/OcrScanModal.tsx` | Camera/upload capture, canvas resize/JPEG compression, field diff & confidence review modal |
-| Reusable Assistant | `TRAMSUI/src/features/ai-assistant/AiAssistantDrawer.tsx` + `AiAssistantPage.tsx` | Global floating/drawer assistant accessible from `WorkspaceLayout`, model switcher (`Gemini`, `ChatGPT`, `Claude`, `DeepSeek`, `Ollama`), **Voice Mic button reusing `useVoiceInput`**, table result cards + CSV export (`exportRowsToCsv`), and write confirmation cards |
-| **Expenses Hook** | `TRAMSUI/src/features/expenses/ExpensesPage.tsx` | Add `"Scan Bill / Receipt"` button at top of `trams-expense-form` modal -> populates `ExpenseFormState` (`title`, `expenseCategoryId`, `expenseDate`, `amount`, `paymentMode`, `vehicleId`, `vendorName`, `billNumber`, `description`) |
-| **Jobs Meter Hook** | `TRAMSUI/src/features/jobs/JobFormModal.tsx` | Add camera/scan icon next to `startReading` & `endReading` on each `VehicleLogRow` -> extracts reading and calls existing `handleReadingChange` |
-| **Maintenance Hook** | `TRAMSUI/src/features/maintenance/MaintenancePage.tsx` | Scan service meter photo -> fills `serviceReading`, scan service bill/tag -> fills `serviceProviderName`, `serviceDate`, `nextServiceReading` |
-| **Drivers Hook** | `TRAMSUI/src/features/drivers/DriversPage.tsx` | Add `"Scan Driving Licence"` -> fills `licenseNo`, `licenseExpiryDate`, `specialization`, matches `userId` (or opens pre-filled User create) |
-| **Vehicles Hook** | `TRAMSUI/src/features/vehicles/VehiclesPage.tsx` | Scan RC card or vehicle meter -> fills `vehicleNumber`, `modelName`, `manufacturingYear`, `currentKilometers` |
-
----
-
-## 7. API Payloads & Ready-to-Use Prompt Templates
-
-### 7.1 `POST /api/ai/ocr/extract` Contract
-
-**Request (`multipart/form-data`):**
-- `file`: compressed JPEG/PNG/WEBP (max `5 MB`)
-- `documentType`: `"expense_bill"` | `"meter_reading"` | `"driver_license"` | `"vehicle_rc"`
-- `providerKey` *(optional)*: `"gemini"` | `"openai"` | `"claude"` (auto-routes to Vision model)
-- `contextJson` *(optional)*: e.g. `{"targetField":"endReading","vehicleId":12,"lastKnownReading":12450}`
-
-**Response (`ApiResponse<OcrExtractResponseDto>`):**
-```json
-{
-  "success": true,
-  "statusCode": 200,
-  "message": "Document extracted successfully.",
-  "data": {
-    "documentType": "expense_bill",
-    "providerUsed": "gemini",
-    "modelUsed": "gemini-2.5-flash",
-    "overallConfidence": 0.94,
-    "extractedFields": {
-      "title": { "value": "Diesel Refill - 52.40 L", "confidence": 0.92 },
-      "expenseDate": { "value": "2026-12-21", "confidence": 0.97 },
-      "amount": { "value": 4850.00, "confidence": 0.98 },
-      "paymentMode": { "value": "UPI", "confidence": 0.90 },
-      "vendorName": { "value": "Sri Lakshmi IndianOil Fuel Station", "confidence": 0.95 },
-      "billNumber": { "value": "IOC-26-88412", "confidence": 0.91 },
-      "vehicleNumberText": { "value": "TN01AB1234", "confidence": 0.89 },
-      "description": { "value": "Diesel 52.40L @ ₹92.55/L | Vehicle: TN01AB1234", "confidence": 0.88 }
-    },
-    "resolvedLookups": {
-      "expenseCategoryId": 3,
-      "expenseCategoryName": "Fuel",
-      "vehicleId": 12,
-      "vehicleNumber": "TN01AB1234",
-      "isForVehicle": true
-    },
-    "warnings": []
-  }
-}
+    rect rgb(209, 250, 229)
+        Note over Admin,CLOUD: Phase 3 — Next Day / Repeat Query Costs 0 Cloud Tokens
+        Admin->>UI: "Yesterday vehicle expense evlo"
+        UI->>DOTNET: POST /api/ai/chat (preferredProvider="auto")
+        DOTNET->>DB: Load RBAC + Approved [LOCAL_SKILL] hints
+        DOTNET->>PY: Hop 0: /api/v1/chat/turn
+        PY->>PY: local-cache hits skill -> verifies search_expenses in permitted_tools
+        PY-->>DOTNET: status="tool_calls" (provider="local-cache", total_tokens=0)
+        DOTNET->>DB: Execute search_expenses LIVE for new {yesterday} date
+        DOTNET->>PY: Hop 1 (pinned PreferredProvider="local-cache")
+        PY->>PY: format_tool_outputs_locally() -> Rs formatted summary (0 tokens)
+        PY-->>DOTNET: status="final_answer" (provider="local-cache", total_tokens=0)
+        DOTNET-->>UI: Render live answer + "Local Learned · 0 Token" pill
+    end
 ```
 
 ---
 
-### 7.2 System Prompts & OCR JSON Prompts
+## 4. Safe Write Confirmation & Meter OCR Flowchart
 
-#### A. OCR Prompt 1 — Expense Bill / Receipt Extraction
-```text
-You are a structured data extraction engine for TRAMS (Transport & Machinery Fleet ERP).
-Analyze the attached bill, fuel receipt, toll slip, or garage invoice image and return ONLY valid JSON matching the schema below.
+No chat command or photo upload can silently insert, modify, or delete TRAMS business data. All writes follow a strict **2-Phase Prepare → Review → Confirm** pipeline with optimistic record versioning and duplicate-click protection:
 
-Rules:
-1. Never invent missing numbers or dates. Set unknown fields to null with confidence 0.
-2. Convert dates strictly to YYYY-MM-DD.
-3. For "amount", extract the FINAL grand total payable (including GST/taxes if billed).
-4. Normalize "paymentMode" to one of: "Cash", "UPI", "Bank Transfer", "Card", "Credit", or null if unclear.
-5. Extract any Indian vehicle registration number (e.g. TN01AB1234, 22BH1234AA) or implement code (IMP-XXXX) if printed on the slip.
-6. Suggest one concise categoryHint from: ["Fuel", "Maintenance", "Spare Parts", "Toll & Permit", "Tyres", "Lubricants", "General"].
-7. Build a concise "title" (<= 100 chars) and "description" (<= 300 chars) summarizing item quantity/rate/GSTIN.
+```mermaid
+flowchart LR
+    classDef input fill:#f3e8ff,stroke:#7c3aed,color:#4c1d95,stroke-width:2px
+    classDef guard fill:#fee2e2,stroke:#dc2626,color:#7f1d1d,stroke-width:2px
+    classDef preview fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
+    classDef exec fill:#dcfce7,stroke:#16a34a,color:#14532d,stroke-width:2px
+    classDef neutral fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-width:2px
 
-Return JSON:
-{
-  "title": { "value": string|null, "confidence": number },
-  "categoryHint": { "value": string|null, "confidence": number },
-  "expenseDate": { "value": "YYYY-MM-DD"|null, "confidence": number },
-  "amount": { "value": number|null, "confidence": number },
-  "paymentMode": { "value": string|null, "confidence": number },
-  "vendorName": { "value": string|null, "confidence": number },
-  "billNumber": { "value": string|null, "confidence": number },
-  "vehicleNumber": { "value": string|null, "confidence": number },
-  "description": { "value": string|null, "confidence": number }
-}
+    subgraph OCR_LANE["Image OCR & Review Flow"]
+        IMG["Upload Meter / Fuel Gauge /\nExpense Bill Photo"]:::input --> CLD_UP["AiMeterService -> Cloudinary\n+ Python Vision Extraction"]:::input
+        CLD_UP --> SCAN["Injection Scan & Neutralization\n(SUSPICIOUS_DIRECTIVE_NEUTRALIZED)"]:::guard
+        SCAN --> HUMAN["Human Review Card in UI\n(Verify Vehicle, Reading, Amount)"]:::preview
+        HUMAN -->|"POST /api/ai/meter-readings/prepare-save"| PREP
+    end
+
+    subgraph CHAT_LANE["Chat Write Tool Flow"]
+        WTOOL["AI Emits Write Tool\n(e.g. create_expense, create_job,\nupdate_expense, delete_expense)"]:::input --> PREP
+    end
+
+    PREP["AiWritePreviewService\n1. Check Live RBAC Permission\n2. Resolve Record / Ask Clarification\n3. Compute Record Version Hash"]:::preview
+    PREP -->|"Pending (Token Hash Stored, 5-min Expiry)"| CARD["Confirmation Card in TRAMSUI\n(Company, Record, Before/After Diff)"]:::preview
+
+    CARD -->|"Cancel Button"| CANC(["Cancelled"]):::neutral
+    CARD -->|"Confirm Button / Voice 'Confirm'"| RECHECK["AiWriteConfirmationService\nRe-Check Live RBAC + Token Hash\n+ Entity Version + Atomic Claim"]:::exec
+
+    RECHECK -->|"Record Changed Since Preview"| STALE(["Stale (409 Blocked)"]):::guard
+    RECHECK -->|"Permission Revoked"| DEN(["Denied (403 Blocked)"]):::guard
+    RECHECK -->|"TTL Passed"| EXP(["Expired (409 Blocked)"]):::guard
+    RECHECK -->|"Double Click Replay"| DUP(["Already Claimed (409)"]):::guard
+    RECHECK -->|"All Valid"| COMMIT["Execute Existing .NET Service\n+ Write AiAuditLog & DataAudit -> Executed"]:::exec
 ```
 
-#### B. OCR Prompt 2 — Odometer / Hour Meter Reading Extraction
-```text
-You are an automotive and heavy-machinery meter reading inspector for TRAMS.
-Inspect the attached dashboard or hour-meter photo and return ONLY valid JSON.
-
-Rules:
-1. Extract ONLY the primary cumulative TOTAL ODOMETER (KM) or cumulative ENGINE HOUR METER (Hours).
-2. Ignore RPM gauges, speedometer needle speed, Trip A / Trip B resettable counters, fuel gauges, temperature, and digital wall/dash clocks.
-3. If the last digit box (e.g., white/red tenth digit in analog JCB/tractor hour meters) represents tenths, include the decimal (e.g., 3421.5).
-4. Set readingUnit to "Kilometers", "Hours", or "Unknown".
-5. Report visual clarity issues in "warnings" (e.g., "glare over digit 4", "blurry display").
-
-Return JSON:
-{
-  "readingValue": { "value": number|null, "confidence": number },
-  "readingUnit": "Kilometers" | "Hours" | "Unknown",
-  "tripMeterValue": number|null,
-  "warnings": string[]
-}
-```
-
-#### C. OCR Prompt 3 — Driver Licence ID Extraction
-```text
-You are an identity & compliance extraction assistant for TRAMS Driver Onboarding.
-Extract fields from the attached Driver Licence (front and/or back) image and return ONLY valid JSON.
-
-Rules:
-1. Format licenseNo clearly (uppercase alphanumeric + standard spacing, max 50 chars).
-2. Extract BOTH "transportExpiryDate" (TR / Transport Validity) and "nonTransportExpiryDate" (NT Validity) in YYYY-MM-DD when shown.
-   Set "recommendedExpiryDate" to transportExpiryDate if present, otherwise nonTransportExpiryDate.
-3. Extract vehicle classes authorized (e.g., HMV, TRANS, HTV, LMV-TR, TRACTOR, MCWG) into "vehicleClasses" and summarize into "specialization" (<= 100 chars).
-4. Extract dateOfFirstIssue (YYYY-MM-DD) so the app can suggest experienceYears.
-5. Extract fullName and address cleanly; NEVER hallucinate phone numbers not visible on the card.
-
-Return JSON:
-{
-  "licenseNo": { "value": string|null, "confidence": number },
-  "transportExpiryDate": { "value": "YYYY-MM-DD"|null, "confidence": number },
-  "nonTransportExpiryDate": { "value": "YYYY-MM-DD"|null, "confidence": number },
-  "recommendedExpiryDate": { "value": "YYYY-MM-DD"|null, "confidence": number },
-  "dateOfFirstIssue": { "value": "YYYY-MM-DD"|null, "confidence": number },
-  "vehicleClasses": string[],
-  "specialization": { "value": string|null, "confidence": number },
-  "fullName": { "value": string|null, "confidence": number },
-  "address": { "value": string|null, "confidence": number }
-}
-```
-
-#### D. System Prompt — Linking AI Assistant with TRAMS Schema & Tools
-```text
-You are TRAMS AI Copilot inside the Transport & Machinery Asset Management System.
-You answer questions and prepare actions strictly for the user's authorized tenant (tenant_id = {{TENANT_ID}}).
-Preferred response language: {{USER_LANGUAGE}} (en / ta / hi).
-
-SECURITY & DATA RULES:
-- You CANNOT execute database writes directly. For any Add/Update request, call a `propose_*` tool so the user can review and confirm in UI.
-- Never invent IDs (vehicleId, userId, expenseCategoryId). Always call lookup tools first.
-- Never request or display sensitive secrets (password_hash, otp_hash, raw account_no; use nonencrypted last-4 digits only).
-- Always obey PostgreSQL integer enums:
-  JobStatusType: 1=Scheduled, 2=In_Progress, 3=Completed, 4=Cancelled
-  UnitsType: 1=Hours, 2=Kilometers, 3=Days, 4=Feet, 5=Bag, 6=Acre, 7=Ton, 8=Trip, 9=Load, 10=Fixed
-  ChargeType: 1=Base_Vehicle_Charge, 2=Extra_Unit_Charge, 3=Implement_Charge, 4=Crew_Manpower_Charge, 5=Waiting_Charge, 6=Bata_Toll_Other
-  CrewRoleType: 1=Driver, 2=Operator, 3=Helper, 4=Conductor, 5=Loader_Unloader
-  SalaryBasisType: 1=Monthly_Fixed..10=Fixed_Per_Job
-  TransactionType: 1=Salary, 2=Bonus, 3=Investment, 4=Withdrawal, 5=Fine, 6=Other
-
-AVAILABLE TABLES (trams schema, prefix tb_trams_, soft-delete where is_delete=false):
-{{COMPACT_36_TABLE_CATALOG}}
-```
+### Valid `AiProposalStatus` State Transitions
+- `Pending (1)` → `Executing (2)` → `Executed (3)` *(Atomic compare-and-claim via `TryClaimProposalForExecutionAsync`)*
+- `Pending (1)` → `Cancelled (4)` *(Explicit user cancel)*
+- `Pending (1)` → `Expired (5)` *(TTL window elapsed)*
+- `Pending (1)` → `Denied (6)` *(RBAC permission revoked between preview and confirm)*
+- `Pending (1)` → `Stale (7)` *(Target DB row changed externally before confirmation)*
+- `Executing (2)` → `Failed (8)` *(Domain validation or downstream service rejection)*
 
 ---
 
-### 7.3 Tool Definitions for Write Actions (`ChatGPT` / `Claude` / `DeepSeek` / `Gemini`)
+## 5. Multilingual Normalizer & Voice Assistant Pipeline
 
-All four providers receive the same normalized JSON Schema tool catalog via `IAiProviderAdapter`:
+```mermaid
+flowchart LR
+    classDef voice fill:#ecfdf5,stroke:#059669,color:#064e3b,stroke-width:2px
+    classDef lang fill:#eff6ff,stroke:#2563eb,color:#1e3a8a,stroke-width:2px
+    classDef tts fill:#f5f3ff,stroke:#7c3aed,color:#4c1d95,stroke-width:2px
 
-| Tool Name | Mode | Required Parameters | Target `TRAMSAPI` Service |
+    MIC["Browser Web Speech API\n(en-IN / ta-IN / hi-IN / Tanglish)"]:::voice --> NORM["app/language/normalizer.py\nDetects Script + Translates Domain Phrases\n('Nethu' -> yesterday, 'podu' -> add, 'evlo' -> how much)"]:::lang
+    NORM --> DATES["IST Date Resolver\n(yesterday=YYYY-MM-DD, today=YYYY-MM-DD)"]:::lang
+    DATES --> ORCH["Local Cache / Ollama / Cloud Turn"]:::lang
+    ORCH --> TTS["useAiVoiceAssistant.ts\nBrowser SpeechSynthesis + Voice Presets\n+ Voice Confirmation Listener ('Confirm' / 'Cancel')"]:::tts
+```
+
+- **Voice Presets & Spoken Confirm**: Users select regional speech language (`Tanglish`, `English`, `Tamil`, `Hindi`) and voice style in `AiAssistantPage.tsx` + `AiVoiceOverlay.tsx`. When a write proposal appears during voice mode, TRAMS reads the company, action summary, and field changes aloud and listens for spoken confirmation (`"Confirm"` / `"Yes"` vs `"Cancel"`).
+
+---
+
+## 6. PostgreSQL AI Data Model (7 Tables — `tb_trams_ai_*`)
+
+Created cleanly via EF Core migration `20261224094528_AddTramsAiModule` with **zero extra migrations needed** for local skill learning:
+
+```mermaid
+erDiagram
+    tb_trams_ai_conversation {
+        bigint conversation_id PK
+        bigint tenant_id
+        bigint user_id
+        varchar title
+        varchar language
+        varchar provider_key
+        varchar model_name
+        boolean is_delete
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    tb_trams_ai_message {
+        bigint message_id PK
+        bigint conversation_id FK
+        bigint tenant_id
+        bigint user_id
+        varchar role
+        varchar content
+        varchar provider_key
+        varchar model_name
+        varchar metadata_json "Max 2000: stores proposalId & learnedSkill"
+        timestamptz created_at
+    }
+
+    tb_trams_ai_action_proposal {
+        bigint proposal_id PK
+        bigint conversation_id FK
+        bigint tenant_id
+        bigint user_id
+        varchar tool_name
+        varchar menu_key
+        varchar required_action
+        varchar target_entity_type
+        bigint target_entity_id
+        varchar target_record_version
+        varchar payload_hash
+        varchar confirmation_token_hash
+        boolean is_destructive
+        int status "AiProposalStatus enum"
+        timestamptz expires_at
+        timestamptz executed_at
+    }
+
+    tb_trams_ai_feedback {
+        bigint feedback_id PK
+        bigint tenant_id
+        bigint user_id
+        bigint conversation_id
+        bigint message_id
+        int rating
+        varchar user_prompt
+        varchar assistant_response
+        varchar corrected_guidance "Max 1500: stores [LOCAL_SKILL] / [LOCAL_QA] / Rule"
+        int approval_status "Pending=1, Approved=2, Rejected=3"
+        bigint approved_by
+        timestamptz approved_at
+        boolean is_delete
+    }
+
+    tb_trams_ai_usage_log {
+        bigint usage_log_id PK
+        bigint tenant_id
+        bigint user_id
+        bigint conversation_id
+        int purpose "Chat=1, MeterOcr=2, DocumentOcr=3, Rag=4"
+        varchar provider_key
+        varchar model_name
+        int prompt_tokens
+        int completion_tokens
+        int total_tokens
+        numeric estimated_cost_usd
+        int latency_ms
+        boolean succeeded
+    }
+
+    tb_trams_ai_audit_log {
+        bigint ai_audit_log_id PK
+        bigint tenant_id
+        bigint user_id
+        bigint conversation_id
+        bigint proposal_id
+        varchar event_type
+        varchar tool_name
+        varchar menu_key
+        varchar required_action
+        varchar target_entity_type
+        bigint target_entity_id
+        varchar outcome
+        varchar detail
+    }
+
+    tb_trams_ai_media_asset {
+        bigint media_asset_id PK
+        bigint tenant_id
+        bigint user_id
+        bigint conversation_id
+        int asset_kind "MeterPhoto or ExpenseBill"
+        varchar storage_url
+        varchar public_id
+        varchar extraction_json
+        boolean injection_detected
+        timestamptz expires_at
+    }
+
+    tb_trams_ai_conversation ||--o{ tb_trams_ai_message : contains
+    tb_trams_ai_conversation ||--o{ tb_trams_ai_action_proposal : proposes
+    tb_trams_ai_conversation ||--o{ tb_trams_ai_usage_log : meters
+    tb_trams_ai_conversation ||--o{ tb_trams_ai_media_asset : attaches
+    tb_trams_ai_action_proposal ||--o{ tb_trams_ai_audit_log : logs
+```
+
+> [!NOTE]
+> **`AiRetentionHostedService`** periodically purges expired AI conversations, media assets, proposals, and usage logs according to the configured retention window (`_retentionDays`), keeping PostgreSQL and Cloudinary storage lean.
+
+---
+
+## 7. Complete 24-Tool Allowlist & RBAC Permission Matrix
+
+Every tool in [AiToolRegistry.cs](file:///d:/workspace/NavShift/TRAMSAPI/TRAMSAPI.Application/Services/AI/AiToolRegistry.cs) explicitly declares `MenuKey` and `RequiredAction`. Tools missing from a user's live role permissions are excluded before Python/LLM invocation and refused if hallucinated or replayed locally.
+
+### 7.1 Allowlisted Read Tools (`15` Tools — Live Queries via `AiReadToolExecutor`)
+
+| Tool Name | MenuKey | Action | Primary Purpose |
 |---|---|---|---|
-| `lookup_trams_entities` | Read | `entityType` (`"vehicle" | "implement" | "driver" | "customer" | "expense_category" | "maintenance_type"`), `search` | Existing Repositories (`Vehicle`, `ImplementAsset`, `User`, `ExpenseCategory`, `MaintenanceType`) |
-| `get_trams_summary` | Read | `reportType` (`"dashboard" | "financial" | "vehicle_utilization" | "driver_payroll" | "expense_summary" | "unsettled_crew"`), `fromDate?`, `toDate?` | `IReportService`, `IExpenseService.GetSummaryAsync`, `IAmountTallyService.GetUnsettledCrewAsync` |
-| `execute_readonly_sql` | Read | `sql` (PostgreSQL `SELECT` with `tb_trams_*`), `explanation` | `IReadOnlySqlExecutor` (`ReadOnlySqlGuard` + RLS/Tenant filter) |
-| `propose_create_expense` | Write *(Confirm)* | `expenseCategoryId`, `expenseDate`, `title`, `amount`, `paymentMode`, `isForVehicle`, `vehicleId?`, `implementAssetId?`, `vendorName?`, `billNumber?`, `description?` | Validates `CreateExpenseRequestDto` -> returns confirm card -> `IExpenseService.CreateAsync` |
-| `propose_update_vehicle_reading` | Write *(Confirm)* | `vehicleId`, `targetScope` (`"vehicle" | "job_log" | "maintenance"`), `readingValue`, `jobVehicleLogId?`, `maintenanceTypeId?` | Validates -> returns confirm card -> `IVehicleService` / `IJobService` / `IVehicleMaintenanceRecordService` |
-| `propose_create_driver_profile` | Write *(Confirm)* | `userId`, `licenseNo`, `licenseExpiryDate?`, `experienceYears?`, `specialization?` | Validates `CreateDriverOperatorRequest` -> returns confirm card -> `IDriverService.CreateAsync` |
+| `search_expenses` | `expenses` | `View` | Filter expenses by `query`, `fromDate`, `toDate`, `vehicleId`, `paymentMode` |
+| `get_expense_summary` | `expenses` | `View` | Sum total spend, count, and category totals |
+| `search_expense_categories` | `expenses` | `View` | Resolve expense categories (`Fuel`, `Toll`, `Spare Parts`, etc.) |
+| `search_vehicles` | `vehicles` | `View` | Look up tractors, lorries, JCBs by plate/model/brand |
+| `get_vehicle_details` | `vehicles` | `View` | Get full vehicle telemetry & current odometer/hour meter reading |
+| `search_implements` | `implements` | `View` | Look up implement assets by code, name, or type |
+| `search_drivers` | `drivers` | `View` | Inspect driver profiles, license numbers & expiry dates |
+| `search_customers` | `jobs` | `View` | Resolve `customerId` by customer name or phone |
+| `search_maintenance_types` | `maintenance` | `View` | List active service types (Oil Change, Full Service, etc.) |
+| `search_jobs` | `jobs` | `View` | Search rental job orders by `query`, dates, or vehicle |
+| `get_job_details` | `jobs` | `View` | Inspect billing items, vehicle logs & crew for one `jobId` |
+| `search_job_payments` | `job_payments` | `View` | Check job payment collections & settlement statuses |
+| `get_unsettled_crew` | `financials` | `View` | List crew assignments awaiting wage/bata settlement |
+| `get_maintenance_records` | `maintenance` | `View` | Search historical service records by vehicle/date |
+| `get_reports_summary` | `reports` | `View` | Fetch `dashboard`, `financial`, `vehicle_utilization`, or `driver_payroll` summaries |
+
+### 7.2 Allowlisted Write Tools (`9` Tools — Always Produce Preview + Confirmation Token)
+
+| Tool Name | MenuKey | Action | Destructive | Target Business Operation |
+|---|---|---|---|---|
+| `create_expense` | `expenses` | `Create` | No | Proposes new expense with auto-resolved category & vehicle |
+| `update_expense` | `expenses` | `Edit` | No | Resolves exact expense & previews before/after values |
+| `delete_expense` | `expenses` | `Delete` | **Yes** | Marks soft-deletion preview requiring destructive confirmation |
+| `update_vehicle_meter_reading` | `vehicles` | `Edit` | No | Updates vehicle's `CurrentKilometers` / hour meter |
+| `create_maintenance_reading` | `maintenance` | `Create` | No | Records service log + service/next-due readings |
+| `create_job` | `jobs` | `Create` | No | Creates rental job order with customer, vehicle, unit rate & crew |
+| `record_job_payment` | `job_payments` | `Create` | No | Records customer collection against `JOB-XXXX` |
+| `settle_crew_payout` | `financials` | `Create` | No | Records crew wage, bonus, withdrawal, fine, or bata payout |
+| `update_job_status` | `jobs` | `Edit` | No | Updates job status (`Scheduled`, `In_Progress`, `Completed`, `Cancelled`) |
 
 ---
 
-## 8. Voice-to-Text (`en` / `ta` / `hi`), Privacy, Cost & Verification Checklist
+## 8. Multi-Provider Failover, Keep-Alive & Environment Configuration
 
-### Voice + AI Synergy (Using Existing `TRAMSUI` Infrastructure)
-`TRAMSUI` already ships `useVoiceInput.ts` (`en-IN`, `ta-IN`, `hi-IN`) and `TranslationController` / `TranslationService`.
-- Attaching `useVoiceInput` directly to the **AI Assistant input bar** lets fleet owners and field drivers speak naturally in **Tamil, Hindi, or English** (e.g., *"TN01AB1234 வண்டிக்கு 1500 ரூபாய் டீசல் செலவு சேர்"*).
-- Multimodal LLMs (Gemini, ChatGPT, Claude, DeepSeek) natively understand Tamil/Hindi/Thanglish voice transcripts, map them to English schema tools (`propose_create_expense`), and reply in the user's selected `language` (`en` / `ta` / `hi`).
+### 8.1 Provider Capabilities & Cost Tiers
 
-### Privacy, Cost & Reliability Guardrails
-1. **Zero Raw Image Persistence by Default:** OCR images live in memory (`byte[]`) only for the duration of `POST /api/ai/ocr/extract` unless an explicit Document Vault / S3 feature is enabled later; `AiInteractionLog` stores only token counts and field statuses — **never full DL images or account numbers**.
-2. **DataAudit Redaction:** Add AI secret fields (`EncryptedApiKey`) to `ApplicationDbContext` audit-redaction lists alongside `PasswordHash`, `ProfileImage`, `OtpHash`, and `AccountNo`.
-3. **Cost Control:** Default `OcrExtraction` to fast vision-flash models (`gemini-2.5-flash` / `gpt-4o-mini`), resize images client-side (`<= 1600px`), and cache the `TramsSchemaPromptBuilder` string in `IMemoryCache`.
-4. **Rate Limiting & Timeout:** Apply a per-tenant/user `AiLimiter` policy in `Program.cs` (analogous to `LoginLimiter`) and `15s–30s` `HttpClient` timeouts with clear `ServiceResult.ServiceUnavailable` fallback so an offline AI provider never breaks manual TRAMS form entry.
+| Provider Key | Implementation | External Tokens | Supports Vision OCR | Supports Tools | Default Failover Priority |
+|---|---|---|---|---|---|
+| `local-cache` | `app/orchestrator/local_learner.py` | **0** | N/A | **Yes** (Live `.NET` tools) | **Priority 1** (`auto` mode) |
+| `local` | `app/providers/ollama_provider.py` | **0** | Vision models (`llava` / `qwen2.5vl`) | **Yes** | **Priority 2** (if `LOCAL_LLM_ENABLED=true`) |
+| `gemini` | `app/providers/gemini.py` | Metered | **Yes** | **Yes** | **Priority 3** |
+| `openai` | `app/providers/openai_provider.py` | Metered | **Yes** | **Yes** | Fallback #1 |
+| `claude` | `app/providers/claude_provider.py` | Metered | **Yes** | **Yes** | Fallback #2 |
+| `deepseek` | `app/providers/deepseek_provider.py` | Metered | No | **Yes** | Fallback #3 |
+
+### 8.2 Automatic Wake-Up & Keep-Alive ([AiKeepAliveHostedService.cs](file:///d:/workspace/NavShift/TRAMSAPI/TRAMSAPI.Web/HostedServices/AiKeepAliveHostedService.cs))
+Free-tier cloud Python hosts (such as Render) sleep after ~15 minutes of inactivity. `AiKeepAliveHostedService` runs automatically on `.NET` startup + a `PeriodicTimer` (every `_monitor.IntervalMinutes` = 14 min by default) calling `GET /health` and `GET /api/v1/warmup`, while `AiEngineClient.SendWithWakeRetryAsync` performs an automatic health wake retry if a sleeping host returns proxy `502`/`503`/`504`.
+
+### 8.3 Environment Variables (`TRAMSAI/.env.example`)
+Keep all API keys strictly in server `.env` / environment variables — **never** commit real `.env` files or place provider keys inside `TRAMSUI`:
+- `TRAMSAI_INTERNAL_KEY`: Shared secret matching `TRAMSAPI`'s `AiSettings:InternalApiKey`
+- `ENABLE_LOCAL_SKILL_CACHE=true`
+- `LOCAL_LLM_ENABLED=false` *(set `true` with `LOCAL_LLM_BASE_URL=http://127.0.0.1:11434` & `LOCAL_LLM_MODEL=llama3.2` when Ollama runs locally)*
+- `GEMINI_API_KEY`, `GEMINI_MODEL`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL`
+- `ALLOW_PROVIDER_FAILOVER=true`, `FALLBACK_PROVIDER_ORDER=openai,claude,deepseek`
+- `APPROVED_DOCS_DIR=../TRAMSAPI/Document` *(RAG reads approved `.md` specs from this directory)*
 
 ---
 
-## 9. Phased Rollout Plan
+## 9. API Endpoint Reference & Planned Extensions
 
-| Phase | Scope | Key Deliverables |
-|---|---|---|
-| **Phase 1 — Core AI Gateway + Expense & Meter OCR** | Backend `IAiModelGateway` (`Gemini` + `OpenAI` adapters) + `POST /api/ai/ocr/extract` + UI `OcrScanModal` | Auto-fill Expense Bills (`ExpensesPage`), Job & Maintenance Meter Readings (`JobFormModal`, `MaintenancePage`, `VehiclesPage`) with confidence review |
-| **Phase 2 — Driver Licence & RC Card OCR** | Expand `OcrExtractionService` prompts & Indian DL/RC validation | Auto-fill `DriversPage` (`licenseNo`, `licenseExpiryDate`, `specialization`, user matching) + `VehiclesPage` (`vehicleNumber`, `modelName`, `fuelTypeId`) |
-| **Phase 3 — Multi-Model Chat & Read Queries (`Check / Get`)** | Add `Claude`, `DeepSeek`, `Ollama` adapters + `TramsSchemaPromptBuilder` + `ReadOnlySqlGuard` + `AiAssistantDrawer` | Natural-language & voice (`en`/`ta`/`hi`) queries across 36 tables, reports, expiring licenses, unsettled crew, and CSV export |
-| **Phase 4 — Safe AI Actions (`Add / Update`) & Usage Governance** | Two-phase `propose_*` tool calling + `POST /api/ai/actions/confirm` + `tb_trams_ai_*` migration + Admin AI settings | End-to-end voice/chat/image expense creation, meter updates, RBAC guards, token quota tracking & audit logs |
+### Implemented Endpoints (`AiController` — `[Route("api/ai")]`)
+- `GET /api/ai/providers` — List configured providers and capabilities
+- `GET /api/ai/health-status` & `POST /api/ai/wakeup` — Inspect / trigger Python engine readiness & provider probe
+- `GET /api/ai/conversations`, `GET /api/ai/conversations/{conversationId}/messages`, `DELETE /api/ai/conversations/{conversationId}` — Per-tenant & per-user chat threads
+- `POST /api/ai/chat` — Multi-hop AI chat orchestrator (rate-limited by `AiLimiter`)
+- `POST /api/ai/actions/{proposalId}/confirm` & `POST /api/ai/actions/{proposalId}/cancel` — Confirm or abort pending write proposals
+- `POST /api/ai/meter-readings/analyze` & `POST /api/ai/meter-readings/prepare-save` — Photo upload → Cloudinary + OCR + human review → preview card
+- `POST /api/ai/feedback`, `GET /api/ai/feedback`, `PATCH /api/ai/feedback/{feedbackId}/review`, `POST /api/ai/training-examples` — Submit 👍/👎 feedback, 1-click **`Teach Local AI`**, admin review, and company entry rules
+- `GET /api/ai/usage` & `GET /api/ai/audits` — Token/cost breakdown (including `$0.00` `local-cache` savings) & compliance audits
+
+### Planned Extensions *(Next Iterations)*
+1. **Driver Licence ID & Vehicle RC Card Direct Modal Auto-Fill**: Extend [meter_extractor.py](file:///d:/workspace/NavShift/TRAMSAI/app/ocr/meter_extractor.py) + `DriversPage.tsx` / `VehiclesPage.tsx` hooks to scan DL numbers, TR/NT validity dates, vehicle classes, and RC details straight into onboarding forms using the existing `AiMeterService` review pattern.
+2. **Inline Receipt OCR Hook in `ExpensesPage.tsx` Form Modal**: Wire `AiMeterPhotoModal` directly inside the Create Expense modal so scanned `expense_bill` data populates fields interactively before submission in addition to Chat Assistant.

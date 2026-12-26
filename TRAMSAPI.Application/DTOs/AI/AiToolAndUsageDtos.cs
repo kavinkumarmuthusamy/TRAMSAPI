@@ -59,6 +59,8 @@ public class AiFeedbackCreateDto
 
     [StringLength(1500)]
     public string? CorrectedGuidance { get; set; }
+
+    public bool SaveAsLocalSkill { get; set; }
 }
 
 public class AiFeedbackDto

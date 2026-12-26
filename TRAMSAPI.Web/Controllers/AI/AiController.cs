@@ -208,7 +208,13 @@ public class AiController : ApiControllerBase
         if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
-        var result = await _feedbackUsageService.SubmitFeedbackAsync(resolvedTenantId, userId, request, ct);
+        var result = await _feedbackUsageService.SubmitFeedbackAsync(
+            resolvedTenantId,
+            userId,
+            request,
+            ct,
+            CurrentUser.IsSystemUser,
+            CurrentUser.Roles);
         return FromServiceResult(result);
     }
 
