@@ -176,7 +176,7 @@ public partial class AiChatService : BaseService, IAiChatService
             }
 
             var permittedTools = _toolRegistry.GetPermittedEngineTools(perms, out var deniedCapabilities);
-            var approvedHints = await _aiRepo.GetApprovedFeedbackHintsAsync(tenantId, 20, ct);
+            var approvedHints = await _aiRepo.GetApprovedFeedbackHintsAsync(tenantId, 100, ct);
             var refDate = DateTime.UtcNow.AddHours(5.5).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
             var engineRequest = new AiEngineChatTurnRequestDto
@@ -214,6 +214,7 @@ public partial class AiChatService : BaseService, IAiChatService
 
                 if (string.Equals(lastEngineResp.Status, "tool_calls", StringComparison.OrdinalIgnoreCase) &&
                     (string.Equals(lastEngineResp.Usage.ProviderKey, "local-cache", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(lastEngineResp.Usage.ProviderKey, "local-inbuilt", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(lastEngineResp.Usage.ProviderKey, "local", StringComparison.OrdinalIgnoreCase)))
                 {
                     engineRequest.PreferredProvider = lastEngineResp.Usage.ProviderKey;
