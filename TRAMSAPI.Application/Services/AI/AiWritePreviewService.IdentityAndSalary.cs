@@ -45,6 +45,32 @@ public partial class AiWritePreviewService
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(phoneNo) || string.IsNullOrWhiteSpace(roleNameArg))
             return new AiWritePreviewOutcome(false, false, true, CreateUserGuidancePrompt, null, new());
 
+        var uLenErr = ValidateLength(name, 150, "Full name")
+                      ?? ValidateLength(email, 150, "Email")
+                      ?? ValidateLength(address, 255, "Address")
+                      ?? ValidateLength(specialization, 100, "Specialization");
+        if (uLenErr != null)
+            return ValidationError(uLenErr);
+
+        if (!TryNormalizeIndianMobile(phoneNo, out var cleanPhone, out var phoneErr))
+            return ValidationError(phoneErr!);
+
+        string? cleanAltPhone = null;
+        if (!string.IsNullOrWhiteSpace(altPhone))
+        {
+            if (!TryNormalizeIndianMobile(altPhone, out cleanAltPhone, out var altErr))
+                return ValidationError($"Alternate mobile: {altErr}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(email) && !IsValidEmailFormat(email))
+            return ValidationError($"'{email.Trim()}' is not a valid email address.");
+
+        if (!TryNormalizeLicenseNo(licenseNo, out var cleanLicenseNo, out var licErr))
+            return ValidationError(licErr!);
+
+        if (expYears is < 0 or > 80)
+            return ValidationError("Experience years must be between 0 and 80.");
+
         if (!string.IsNullOrWhiteSpace(passwordArg) && passwordArg.Length < 8)
             return new AiWritePreviewOutcome(false, false, false, "Password must be at least 8 characters (or omit password to auto-generate a secure temporary password).", null, new());
 
@@ -82,11 +108,9 @@ public partial class AiWritePreviewService
             selectedRole = roleMatches[0];
         }
 
-        var cleanPhone = Regex.Replace(phoneNo.Trim(), @"\s+", "");
-        var digits = Regex.Replace(cleanPhone, @"\D", "");
         var resolvedEmail = !string.IsNullOrWhiteSpace(email)
             ? email.Trim().ToLowerInvariant()
-            : BuildGeneratedUserEmail(name, digits, permissions.TenantId);
+            : BuildGeneratedUserEmail(name, cleanPhone, permissions.TenantId);
 
         var existingUsers = await _userService.GetAllAsync(permissions.TenantId, new UserFilterDto
         {
@@ -99,7 +123,7 @@ public partial class AiWritePreviewService
 
         var isDriverRole = selectedRole.RoleName.Contains("driver", StringComparison.OrdinalIgnoreCase)
                            || selectedRole.RoleName.Contains("operator", StringComparison.OrdinalIgnoreCase);
-        var hasDriverDetails = !string.IsNullOrWhiteSpace(licenseNo) || licenseExpiry.HasValue || expYears.HasValue || !string.IsNullOrWhiteSpace(specialization);
+        var hasDriverDetails = !string.IsNullOrWhiteSpace(cleanLicenseNo) || licenseExpiry.HasValue || expYears.HasValue || !string.IsNullOrWhiteSpace(specialization);
         if (hasDriverDetails && !permissions.HasPermission("drivers", "Create"))
             return new AiWritePreviewOutcome(false, true, false, "Permission denied: adding driver license details requires 'Create' access on 'drivers'.", null, new());
 
@@ -112,15 +136,15 @@ public partial class AiWritePreviewService
             RoleName = selectedRole.RoleName,
             PhoneNo = cleanPhone,
             Email = resolvedEmail,
-            AlternatePhoneNo = altPhone,
-            Address = address,
+            AlternatePhoneNo = cleanAltPhone,
+            Address = address?.Trim(),
             HasCustomPassword = !string.IsNullOrWhiteSpace(passwordArg),
             CustomPassword = passwordArg,
             CreateDriverProfile = willCreateDriverProfile,
-            LicenseNo = licenseNo,
+            LicenseNo = cleanLicenseNo,
             LicenseExpiryDate = licenseExpiry?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
             ExperienceYears = expYears,
-            Specialization = specialization
+            Specialization = specialization?.Trim()
         };
 
         var changes = new List<AiFieldDiffDto>
@@ -132,9 +156,9 @@ public partial class AiWritePreviewService
             new() { Field = "Password", Before = "-", After = string.IsNullOrWhiteSpace(passwordArg) ? "Auto-generated secure temp password" : "Set from request (hidden)" }
         };
         if (!string.IsNullOrWhiteSpace(address))
-            changes.Add(new() { Field = "Address", Before = "-", After = address });
+            changes.Add(new() { Field = "Address", Before = "-", After = address.Trim() });
         if (willCreateDriverProfile)
-            changes.Add(new() { Field = "Driver Profile", Before = "-", After = string.IsNullOrWhiteSpace(licenseNo) ? "Linked in Drivers module" : $"License {licenseNo}" });
+            changes.Add(new() { Field = "Driver Profile", Before = "-", After = string.IsNullOrWhiteSpace(cleanLicenseNo) ? "Linked in Drivers module" : $"License {cleanLicenseNo}" });
 
         return await PersistProposalAsync(
             permissions, convId, tool, "User", null, $"{name.Trim()} ({selectedRole.RoleName})",
@@ -151,8 +175,19 @@ public partial class AiWritePreviewService
         var salaryAmount = AiSecurityHelper.TryGetDecimal(args, "salaryAmount");
         var defaultBata = AiSecurityHelper.TryGetDecimal(args, "defaultBata") ?? 0m;
         var vehicleNumberArg = AiSecurityHelper.TryGetString(args, "vehicleNumber");
+        var vehicleTypeNameArg = AiSecurityHelper.TryGetString(args, "vehicleTypeName");
+        var implNameArg = AiSecurityHelper.TryGetString(args, "implementName");
+        var isTempOverride = AiSecurityHelper.TryGetBool(args, "isTemporaryOverride") ?? false;
         var effectiveFrom = AiSecurityHelper.TryGetDateOnly(args, "effectiveFrom") ?? IstToday();
+        var effectiveTo = AiSecurityHelper.TryGetDateOnly(args, "effectiveTo");
         var notes = AiSecurityHelper.TryGetString(args, "notes");
+
+        if (defaultBata < 0)
+            return ValidationError("Default bata / allowance cannot be negative.");
+        if (ValidateLength(notes, 255, "Notes") is { } nLenErr)
+            return ValidationError(nLenErr);
+        if (effectiveTo.HasValue && effectiveTo.Value < effectiveFrom)
+            return ValidationError("Effective To date cannot be earlier than Effective From date.");
 
         long? userId = userIdArg is > 0 ? userIdArg.Value : null;
         string? resolvedCrewName = crewNameArg;
@@ -193,8 +228,24 @@ public partial class AiWritePreviewService
             }
         }
 
-        if (!TryParseSalaryBasis(basisStr, out var salaryBasis) || !salaryAmount.HasValue || salaryAmount.Value <= 0 || (!userId.HasValue && !roleId.HasValue))
+        if (!TryParseSalaryBasis(basisStr, out var salaryBasis) || !salaryAmount.HasValue || salaryAmount.Value < 0.01m || (!userId.HasValue && !roleId.HasValue))
             return new AiWritePreviewOutcome(false, false, true, SalaryConfigGuidancePrompt, null, new());
+
+        if (salaryBasis == SalaryBasisType.Percentage_Of_Job_Amount && salaryAmount.Value > 100m)
+            return ValidationError("Percentage rate cannot exceed 100%.");
+
+        if (isTempOverride && (!userId.HasValue || !effectiveTo.HasValue))
+            return ValidationError("Temporary salary overrides require both a specific Staff User and an Effective To end date.");
+
+        long? vehicleTypeId = null;
+        string? resolvedVehicleTypeLabel = null;
+        if (!string.IsNullOrWhiteSpace(vehicleTypeNameArg))
+        {
+            var (vtId, vtLabel, vtIssue) = await ResolveRateCardVehicleTypeAsync(permissions.TenantId, null, vehicleTypeNameArg, ct);
+            if (vtIssue != null) return vtIssue;
+            vehicleTypeId = vtId;
+            resolvedVehicleTypeLabel = vtLabel;
+        }
 
         long? vehicleId = null;
         string? resolvedVehicleLabel = null;
@@ -206,6 +257,16 @@ public partial class AiWritePreviewService
             resolvedVehicleLabel = vNum;
         }
 
+        long? implementAssetId = null;
+        string? resolvedImplLabel = null;
+        if (!string.IsNullOrWhiteSpace(implNameArg))
+        {
+            var (impId, impLabel, impIssue) = await ResolveImplementAssetAsync(permissions.TenantId, null, implNameArg, "Salary rule scope", ct);
+            if (impIssue != null) return impIssue;
+            implementAssetId = impId;
+            resolvedImplLabel = impLabel;
+        }
+
         var finalRoleId = roleId ?? 4L;
         var staffLabel = string.IsNullOrWhiteSpace(resolvedCrewName)
             ? $"All {resolvedRoleName ?? "Crew"} (Role Rule)"
@@ -215,12 +276,16 @@ public partial class AiWritePreviewService
         {
             UserId = userId,
             RoleId = finalRoleId,
+            VehicleTypeId = vehicleTypeId,
             VehicleId = vehicleId,
+            ImplementAssetId = implementAssetId,
             SalaryBasis = (int)salaryBasis,
             SalaryAmount = salaryAmount.Value,
             DefaultBata = defaultBata,
+            IsTemporaryOverride = isTempOverride,
             EffectiveFrom = effectiveFrom.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            Notes = notes
+            EffectiveTo = effectiveTo?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            Notes = notes?.Trim()
         };
 
         var rateDisplay = salaryBasis == SalaryBasisType.Percentage_Of_Job_Amount
@@ -235,8 +300,16 @@ public partial class AiWritePreviewService
             new() { Field = "Default Bata", Before = "-", After = $"₹{defaultBata:N2}" },
             new() { Field = "Effective From", Before = "-", After = effectiveFrom.ToString("yyyy-MM-dd") }
         };
+        if (effectiveTo.HasValue)
+            changes.Add(new() { Field = "Effective To", Before = "-", After = effectiveTo.Value.ToString("yyyy-MM-dd") });
+        if (isTempOverride)
+            changes.Add(new() { Field = "Rule Type", Before = "-", After = "Temporary Override" });
+        if (!string.IsNullOrWhiteSpace(resolvedVehicleTypeLabel))
+            changes.Add(new() { Field = "Vehicle Type Scope", Before = "-", After = resolvedVehicleTypeLabel });
         if (!string.IsNullOrWhiteSpace(resolvedVehicleLabel))
             changes.Add(new() { Field = "Vehicle Scope", Before = "-", After = resolvedVehicleLabel });
+        if (!string.IsNullOrWhiteSpace(resolvedImplLabel))
+            changes.Add(new() { Field = "Implement Scope", Before = "-", After = resolvedImplLabel });
 
         return await PersistProposalAsync(
             permissions, convId, tool, "SalaryConfig", null, staffLabel,

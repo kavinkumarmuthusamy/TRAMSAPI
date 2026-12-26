@@ -85,11 +85,14 @@ public partial class AiToolRegistry : IAiToolRegistry
             Schema(new() { ["query"] = Prop("string", "Optional service type name filter") })),
 
         new("search_jobs",
-            "Search rental job orders by key, date range, location, or customer.",
+            "Search rental job orders by key, date range, location, customer, or unpaid/not-paid status.",
             false, false, "jobs", "View",
             Schema(new()
             {
                 ["query"] = Prop("string", "Optional job key, client, or vehicle number"),
+                ["customerId"] = Prop("integer", "Optional specific client/customer ID"),
+                ["customerName"] = Prop("string", "Optional client/customer name to filter jobs for one customer"),
+                ["unpaidOnly"] = Prop("boolean", "Set true to return only active jobs with remaining balance due (not paid / partially paid)"),
                 ["fromDate"] = Prop("string", "Optional YYYY-MM-DD"),
                 ["toDate"] = Prop("string", "Optional YYYY-MM-DD"),
                 ["vehicleId"] = Prop("integer", "Optional vehicle ID")
@@ -126,13 +129,15 @@ public partial class AiToolRegistry : IAiToolRegistry
             })),
 
         new("get_reports_summary",
-            "Get organization dashboard metrics or vehicle/driver financial utilization reports.",
+            "Get organization dashboard metrics or vehicle/driver/financial/customer-outstanding/expense utilization reports.",
             false, false, "reports", "View",
             Schema(new()
             {
-                ["reportType"] = Prop("string", "One of: dashboard, financial, vehicle_utilization, driver_payroll"),
+                ["reportType"] = Prop("string", "One of: dashboard, financial, vehicle_utilization, driver_payroll, customer_outstanding, expenses"),
+                ["query"] = Prop("string", "Optional client, vehicle, or search filter"),
                 ["fromDate"] = Prop("string", "Optional YYYY-MM-DD"),
-                ["toDate"] = Prop("string", "Optional YYYY-MM-DD")
+                ["toDate"] = Prop("string", "Optional YYYY-MM-DD"),
+                ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
             })),
 
         // ── Write Tools (Always produce Preview + Confirmation Token; never save silently) ──
@@ -149,9 +154,11 @@ public partial class AiToolRegistry : IAiToolRegistry
                 ["categoryName"] = Prop("string", "Optional category name e.g. Fuel, Toll, Repair to auto-resolve category"),
                 ["vehicleId"] = Prop("integer", "Optional vehicle ID"),
                 ["vehicleNumber"] = Prop("string", "Optional vehicle number to resolve if vehicleId omitted"),
-                ["vendorName"] = Prop("string", "Optional vendor name"),
-                ["billNumber"] = Prop("string", "Optional bill number"),
-                ["description"] = Prop("string", "Optional notes")
+                ["implementAssetId"] = Prop("integer", "Optional implement asset ID (mutually exclusive with vehicle)"),
+                ["implementName"] = Prop("string", "Optional implement code or name (mutually exclusive with vehicle)"),
+                ["vendorName"] = Prop("string", "Optional vendor name (max 150 chars)"),
+                ["billNumber"] = Prop("string", "Optional bill number (max 100 chars)"),
+                ["description"] = Prop("string", "Optional notes (max 500 chars)")
             }, "title", "amount")),
 
         new("update_expense",
@@ -195,19 +202,22 @@ public partial class AiToolRegistry : IAiToolRegistry
             true, false, "maintenance", "Create",
             Schema(new()
             {
-                ["vehicleId"] = Prop("integer", "Vehicle ID"),
+                ["vehicleId"] = Prop("integer", "Vehicle ID (mutually exclusive with implement)"),
                 ["vehicleNumber"] = Prop("string", "Optional vehicle registration number"),
+                ["implementAssetId"] = Prop("integer", "Optional implement asset ID when logging implement maintenance"),
+                ["implementName"] = Prop("string", "Optional implement code/name if logging implement maintenance"),
                 ["maintenanceTypeId"] = Prop("integer", "Maintenance type ID"),
                 ["maintenanceTypeName"] = Prop("string", "Optional service type name e.g. Oil Change, Service"),
                 ["serviceDate"] = Prop("string", "YYYY-MM-DD service date (defaults to today IST)"),
-                ["serviceReading"] = Prop("number", "Current odometer/hour reading"),
-                ["nextServiceReading"] = Prop("number", "Optional next due reading"),
-                ["serviceProviderName"] = Prop("string", "Optional workshop/provider name"),
-                ["description"] = Prop("string", "Optional notes")
+                ["serviceReading"] = Prop("number", "Current odometer/hour reading (>= 0)"),
+                ["nextServiceReading"] = Prop("number", "Optional next due reading (must be >= serviceReading)"),
+                ["servicePerformedBy"] = Prop("string", "Optional technician/mechanic name (max 150 chars)"),
+                ["serviceProviderName"] = Prop("string", "Optional workshop/provider name (max 150 chars)"),
+                ["description"] = Prop("string", "Optional notes (max 500 chars)")
             }, "serviceDate")),
 
         new("create_job",
-            "Propose creating a new rental job order entry with billing & optional crew/implement (requires confirmation).",
+            "Propose creating a new single-day or multi-day rental job order entry with billing & optional crew/implement (requires confirmation).",
             true, false, "jobs", "Create",
             Schema(new()
             {
@@ -216,9 +226,11 @@ public partial class AiToolRegistry : IAiToolRegistry
                 ["vehicleId"] = Prop("integer", "Vehicle ID from search_vehicles"),
                 ["vehicleNumber"] = Prop("string", "Vehicle registration number if vehicleId not known"),
                 ["jobStartDate"] = Prop("string", "YYYY-MM-DD start date (defaults to today IST)"),
+                ["jobEndDate"] = Prop("string", "Optional YYYY-MM-DD end date for multi-day jobs (>= jobStartDate; generates daily logs up to 31 days)"),
+                ["numberOfDays"] = Prop("integer", "Optional number of consecutive days (1-31) if jobEndDate omitted"),
                 ["workLocation"] = Prop("string", "Optional farm/site location"),
                 ["unitType"] = Prop("string", "Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed"),
-                ["quantity"] = Prop("number", "Worked units/quantity (> 0)"),
+                ["quantity"] = Prop("number", "Worked units/quantity per day (> 0)"),
                 ["ratePerUnit"] = Prop("number", "Rate in INR per unit (auto-resolved from rate card if omitted and available)"),
                 ["implementAssetId"] = Prop("integer", "Optional implement asset ID"),
                 ["implementName"] = Prop("string", "Optional implement name/code if vehicle requires implement"),

@@ -34,6 +34,7 @@ public partial class AiWriteConfirmationService
                     ExpenseCategoryId = AiSecurityHelper.TryGetLong(args, "ExpenseCategoryId") ?? 0,
                     IsForVehicle = AiSecurityHelper.TryGetBool(args, "IsForVehicle") ?? false,
                     VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId"),
+                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
                     ExpenseDate = AiSecurityHelper.TryGetDateOnly(args, "ExpenseDate") ?? DateOnly.FromDateTime(DateTime.UtcNow),
                     Title = AiSecurityHelper.TryGetString(args, "Title") ?? "Expense",
                     Amount = AiSecurityHelper.TryGetDecimal(args, "Amount") ?? 0,
@@ -114,10 +115,12 @@ public partial class AiWriteConfirmationService
                 {
                     TenantId = perms.TenantId,
                     VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId"),
+                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
                     MaintenanceTypeId = AiSecurityHelper.TryGetLong(args, "MaintenanceTypeId") ?? 0,
                     ServiceDate = AiSecurityHelper.TryGetDateOnly(args, "ServiceDate") ?? DateOnly.FromDateTime(DateTime.UtcNow),
                     ServiceReading = AiSecurityHelper.TryGetDecimal(args, "ServiceReading"),
                     NextServiceReading = AiSecurityHelper.TryGetDecimal(args, "NextServiceReading"),
+                    ServicePerformedBy = AiSecurityHelper.TryGetString(args, "ServicePerformedBy"),
                     ServiceProviderName = AiSecurityHelper.TryGetString(args, "ServiceProviderName"),
                     Description = AiSecurityHelper.TryGetString(args, "Description"),
                     CreatedBy = perms.UserId
@@ -219,89 +222,8 @@ public partial class AiWriteConfirmationService
                 return new(r.Success, r.ErrorType, r.Message, jobId, r.Data, r.Errors);
             }
 
-            case "create_job":
-            {
-                var unitInt = (int)(AiSecurityHelper.TryGetLong(args, "UnitType") ?? (long)UnitsType.Hours);
-                var statusInt = (int)(AiSecurityHelper.TryGetLong(args, "JobStatus") ?? (long)JobStatusType.Scheduled);
-                var crewUserId = AiSecurityHelper.TryGetLong(args, "CrewUserId");
-                var crewRoleId = AiSecurityHelper.TryGetLong(args, "CrewRoleId") ?? 4L;
-                var startDate = AiSecurityHelper.TryGetDateOnly(args, "JobStartDate") ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5));
-
-                var log = new UpsertJobVehicleLogRequest
-                {
-                    WorkDate = startDate,
-                    VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId") ?? 0,
-                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
-                    RateCardId = AiSecurityHelper.TryGetLong(args, "RateCardId"),
-                    StartReading = AiSecurityHelper.TryGetDecimal(args, "StartReading"),
-                    EndReading = AiSecurityHelper.TryGetDecimal(args, "EndReading"),
-                    BillingItems = new List<UpsertJobBillingItemRequest>
-                    {
-                        new()
-                        {
-                            ChargeType = ChargeType.Base_Vehicle_Charge,
-                            UnitType = Enum.IsDefined(typeof(UnitsType), unitInt) ? (UnitsType)unitInt : UnitsType.Hours,
-                            Quantity = AiSecurityHelper.TryGetDecimal(args, "Quantity") ?? 0m,
-                            RatePerUnit = AiSecurityHelper.TryGetDecimal(args, "RatePerUnit") ?? 0m,
-                            Description = AiSecurityHelper.TryGetString(args, "BillingDescription")
-                        }
-                    }
-                };
-                if (crewUserId.HasValue && crewUserId.Value > 0)
-                {
-                    log.CrewAssignments.Add(new UpsertJobCrewAssignmentRequest
-                    {
-                        UserId = crewUserId.Value,
-                        RoleId = crewRoleId
-                    });
-                }
-
-                var r = await _jobService.CreateAsync(perms.TenantId, perms.UserId, new CreateJobRequest
-                {
-                    TenantId = perms.TenantId,
-                    CustomerId = AiSecurityHelper.TryGetLong(args, "CustomerId") ?? 0,
-                    JobStartDate = startDate,
-                    WorkLocation = AiSecurityHelper.TryGetString(args, "WorkLocation"),
-                    JobStatus = Enum.IsDefined(typeof(JobStatusType), statusInt) ? (JobStatusType)statusInt : JobStatusType.Scheduled,
-                    Notes = AiSecurityHelper.TryGetString(args, "Notes"),
-                    VehicleLogs = new List<UpsertJobVehicleLogRequest> { log }
-                }, ct);
-                return new(r.Success, r.ErrorType, r.Message, r.Data?.JobId, r.Data, r.Errors);
-            }
-
-            case "create_rate_card":
-            {
-                var unitInt = (int)(AiSecurityHelper.TryGetLong(args, "UnitType") ?? (long)UnitsType.Hours);
-                var chargeInt = (int)(AiSecurityHelper.TryGetLong(args, "ChargeType") ?? (long)ChargeType.Base_Vehicle_Charge);
-                var r = await _rateCardService.CreateAsync(perms.TenantId, perms.UserId, new CreateRateCardRequest
-                {
-                    TenantId = perms.TenantId,
-                    RateCardName = AiSecurityHelper.TryGetString(args, "RateCardName") ?? "Rate Card",
-                    VehicleTypeId = AiSecurityHelper.TryGetLong(args, "VehicleTypeId"),
-                    VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId"),
-                    ImplementMasterId = AiSecurityHelper.TryGetLong(args, "ImplementMasterId"),
-                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
-                    CustomerId = AiSecurityHelper.TryGetLong(args, "CustomerId"),
-                    WaitingChargePerHour = AiSecurityHelper.TryGetDecimal(args, "WaitingChargePerHour"),
-                    IsActive = true,
-                    Description = AiSecurityHelper.TryGetString(args, "Description"),
-                    Items = new List<UpsertRateCardItemRequest>
-                    {
-                        new()
-                        {
-                            ChargeType = Enum.IsDefined(typeof(ChargeType), chargeInt) ? (ChargeType)chargeInt : ChargeType.Base_Vehicle_Charge,
-                            UnitType = Enum.IsDefined(typeof(UnitsType), unitInt) ? (UnitsType)unitInt : UnitsType.Hours,
-                            UnitRate = AiSecurityHelper.TryGetDecimal(args, "RatePerUnit") ?? 0m,
-                            MinUnits = AiSecurityHelper.TryGetDecimal(args, "MinUnits") ?? 0m,
-                            IsMandatory = true
-                        }
-                    }
-                }, ct);
-                return new(r.Success, r.ErrorType, r.Message, r.Data?.RateCardId, r.Data, r.Errors);
-            }
-
             default:
-                return await ExecuteExtendedToolThroughServicesAsync(perms, toolName, args, ct);
+                return await ExecuteJobOrRateToolThroughServicesAsync(perms, toolName, args, ct);
         }
     }
 }

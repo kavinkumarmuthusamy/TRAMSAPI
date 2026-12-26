@@ -116,6 +116,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "update_vehicle_meter_reading" => await PrepareVehicleMeterAsync(permissions, conversationId, tool, arguments, ct),
             "create_maintenance_reading" => await PrepareCreateMaintenanceAsync(permissions, conversationId, tool, arguments, ct),
             "create_job" => await PrepareCreateJobAsync(permissions, conversationId, tool, arguments, ct),
+            "update_job" => await PrepareUpdateJobAsync(permissions, conversationId, tool, arguments, ct),
             "record_job_payment" => await PrepareRecordJobPaymentAsync(permissions, conversationId, tool, arguments, ct),
             "settle_crew_payout" => await PrepareCrewPayoutAsync(permissions, conversationId, tool, arguments, ct),
             "update_job_status" => await PrepareUpdateJobStatusAsync(permissions, conversationId, tool, arguments, ct),

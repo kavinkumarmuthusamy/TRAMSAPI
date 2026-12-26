@@ -16,9 +16,18 @@ public partial class AiWritePreviewService
         var collected = AiSecurityHelper.TryGetDecimal(args, "collectedAmount") ?? 0m;
         var discount = AiSecurityHelper.TryGetDecimal(args, "discount");
         var paymentType = AiSecurityHelper.TryGetString(args, "paymentType") ?? "Cash";
-        var settlementStr = AiSecurityHelper.TryGetString(args, "settlementStatus") ?? "Partially_Paid";
+        var settlementArg = AiSecurityHelper.TryGetString(args, "settlementStatus");
 
-        if (collected <= 0 && (discount ?? 0) <= 0)
+        if (collected < 0m || (discount ?? 0m) < 0m)
+            return ValidationError("Collected amount and discount cannot be negative.");
+
+        if (ValidateLength(paymentType, 100, "Payment method") is { } ptLenErr)
+            return ValidationError(ptLenErr);
+
+        if (!TryParseStrictEnum<SettlementType>(settlementArg, SettlementType.Partially_Paid, out var settlementStatus))
+            return ValidationError("Invalid settlement status. Use Partially_Paid or Fully_Paid.");
+
+        if (collected <= 0m && (discount ?? 0m) <= 0m)
             return new AiWritePreviewOutcome(
                 false,
                 false,
@@ -55,22 +64,40 @@ public partial class AiWritePreviewService
             return new AiWritePreviewOutcome(false, false, false, $"Job #{jobId.Value} not found.", null, new());
 
         var job = jobRes.Data;
+        if (job.JobStatus == JobStatusType.Cancelled)
+            return ValidationError($"Cannot record payments for cancelled job {job.JobKey}.");
+
+        var discountAmt = discount ?? 0m;
+        var applied = collected + discountAmt;
+        if (job.BalanceAmount <= 0.01m)
+            return ValidationError($"Job {job.JobKey} is already fully settled (remaining balance ₹0.00).");
+
+        if (applied > job.BalanceAmount + 0.01m)
+            return ValidationError($"Collected + discount (₹{applied:N2}) exceeds the remaining balance due (₹{job.BalanceAmount:N2}) on {job.JobKey}.");
+
+        if (string.IsNullOrWhiteSpace(settlementArg) && applied >= job.BalanceAmount - 0.01m)
+            settlementStatus = SettlementType.Fully_Paid;
+
         var payload = new
         {
             JobId = job.JobId,
             JobKey = job.JobKey,
             CollectedAmount = collected,
             Discount = discount,
-            PaymentType = paymentType,
-            SettlementStatus = settlementStr
+            PaymentType = paymentType.Trim(),
+            SettlementStatus = settlementStatus.ToString()
         };
 
         var changes = new List<AiFieldDiffDto>
         {
             new() { Field = "Job / Customer", Before = job.JobKey, After = $"{job.JobKey} ({job.CustomerName ?? "Client"})" },
             new() { Field = "Job Paid Amount", Before = $"₹{job.PaidAmount:N2}", After = $"₹{job.PaidAmount + collected:N2}" },
-            new() { Field = "Payment Method", Before = "-", After = paymentType }
+            new() { Field = "Remaining Balance", Before = $"₹{job.BalanceAmount:N2}", After = $"₹{Math.Max(0m, job.BalanceAmount - applied):N2}" },
+            new() { Field = "Settlement", Before = "-", After = settlementStatus.ToString().Replace('_', ' ') },
+            new() { Field = "Payment Method", Before = "-", After = paymentType.Trim() }
         };
+        if (discountAmt > 0m)
+            changes.Add(new() { Field = "Discount", Before = "-", After = $"₹{discountAmt:N2}" });
 
         return await PersistProposalAsync(
             permissions, convId, tool, "Job", job.JobId, job.JobKey,
@@ -85,9 +112,15 @@ public partial class AiWritePreviewService
         var jobCrewId = AiSecurityHelper.TryGetLong(args, "jobCrewId");
         var amount = AiSecurityHelper.TryGetDecimal(args, "amount") ?? 0m;
         var incentive = AiSecurityHelper.TryGetDecimal(args, "incentive");
-        var txStr = AiSecurityHelper.TryGetString(args, "transactionType") ?? "Salary";
+        var txArg = AiSecurityHelper.TryGetString(args, "transactionType");
 
-        if (amount <= 0)
+        if (incentive is < 0m)
+            return ValidationError("Incentive / bata cannot be negative.");
+
+        if (!TryParseStrictEnum<TransactionType>(txArg, TransactionType.Salary, out var txType))
+            return ValidationError("Invalid transaction type. Use Salary, Bonus, Withdrawal, or Fine.");
+
+        if (amount < 0.01m)
             return new AiWritePreviewOutcome(
                 false,
                 false,
@@ -95,8 +128,8 @@ public partial class AiWritePreviewService
                 "To record a crew salary / wage payout, please provide:\n\n" +
                 "1. **Driver / Loader / Staff Name** (e.g., Ravi or Mani)\n" +
                 "2. **Transaction Type** *(Salary, Bonus, Withdrawal, or Fine)*\n" +
-                "3. **Amount (INR)** *(e.g., 1500)*\n" +
-                "4. **Incentive / Bata (INR)** *(optional, e.g., 200)*",
+                "3. **Amount (INR)** *(at least ₹0.01, e.g., 1500)*\n" +
+                "4. **Incentive / Bata (INR)** *(optional, >= 0, e.g., 200)*",
                 null,
                 new());
 
@@ -111,7 +144,7 @@ public partial class AiWritePreviewService
                     matches.Select(c => new AiClarificationOptionDto
                     {
                         Label = $"{c.Name} ({string.Join(", ", c.Roles)})",
-                        Value = $"Settle {txStr} payout ₹{amount:0.##} for userId {c.UserId} ({c.Name})"
+                        Value = $"Settle {txType} payout ₹{amount:0.##} for userId {c.UserId} ({c.Name})"
                     }).ToList());
             }
             if (matches.Count == 1)
@@ -124,8 +157,13 @@ public partial class AiWritePreviewService
         if (userId <= 0)
             return new AiWritePreviewOutcome(false, false, true, "Which driver or crew member should receive this payout?", null, new());
 
-        if (!Enum.TryParse<TransactionType>(txStr, true, out var txType))
-            txType = TransactionType.Salary;
+        if (jobCrewId.HasValue && jobCrewId.Value > 0)
+        {
+            var unsettled = await _tallyService.GetUnsettledCrewAsync(permissions.TenantId, userId, ct);
+            var matchedCrew = unsettled.Data?.FirstOrDefault(c => c.JobCrewId == jobCrewId.Value);
+            if (matchedCrew == null)
+                return ValidationError($"Crew assignment #{jobCrewId.Value} is not pending settlement or belongs to another staff user.");
+        }
 
         var payload = new
         {
@@ -173,6 +211,27 @@ public partial class AiWritePreviewService
             return new AiWritePreviewOutcome(false, false, false, $"Job #{jobId.Value} not found.", null, new());
 
         var job = jobRes.Data;
+        if (job.JobStatus == JobStatusType.Cancelled)
+            return ValidationError($"Cancelled job {job.JobKey} cannot be modified.");
+
+        if (job.JobStatus == nextStatus)
+            return ValidationError($"Job {job.JobKey} is already in {job.JobStatus} status.");
+
+        if (nextStatus == JobStatusType.Cancelled)
+        {
+            if (job.PaidAmount > 0m)
+                return ValidationError($"Cannot cancel job {job.JobKey} because payments have already been recorded.");
+
+            if (job.VehicleLogs.SelectMany(l => l.CrewAssignments).Any(c => c.IsSettled))
+                return ValidationError($"Cannot cancel job {job.JobKey} because crew wages have already been settled.");
+        }
+
+        if (nextStatus == JobStatusType.Completed &&
+            job.VehicleLogs.Any(l => l.StartReading.HasValue && !l.EndReading.HasValue && !(l.StartTime.HasValue && l.EndTime.HasValue)))
+        {
+            return ValidationError($"Cannot mark job {job.JobKey} Completed because a vehicle log has a Start Reading without an End Reading.");
+        }
+
         var payload = new { JobId = job.JobId, JobStatus = (int)nextStatus };
         var changes = new List<AiFieldDiffDto>
         {

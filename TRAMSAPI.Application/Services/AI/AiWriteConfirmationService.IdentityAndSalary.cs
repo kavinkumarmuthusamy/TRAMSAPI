@@ -71,11 +71,15 @@ public partial class AiWriteConfirmationService
                     TenantId = perms.TenantId,
                     UserId = AiSecurityHelper.TryGetLong(args, "UserId"),
                     RoleId = AiSecurityHelper.TryGetLong(args, "RoleId") ?? 4L,
+                    VehicleTypeId = AiSecurityHelper.TryGetLong(args, "VehicleTypeId"),
                     VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId"),
+                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
                     SalaryBasis = Enum.IsDefined(typeof(SalaryBasisType), basisInt) ? (SalaryBasisType)basisInt : SalaryBasisType.Daily_Wage,
                     SalaryAmount = AiSecurityHelper.TryGetDecimal(args, "SalaryAmount") ?? 0m,
                     DefaultBata = AiSecurityHelper.TryGetDecimal(args, "DefaultBata") ?? 0m,
+                    IsTemporaryOverride = AiSecurityHelper.TryGetBool(args, "IsTemporaryOverride") ?? false,
                     EffectiveFrom = AiSecurityHelper.TryGetDateOnly(args, "EffectiveFrom") ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(5.5)),
+                    EffectiveTo = AiSecurityHelper.TryGetDateOnly(args, "EffectiveTo"),
                     Notes = AiSecurityHelper.TryGetString(args, "Notes"),
                     IsActive = true
                 }, ct);

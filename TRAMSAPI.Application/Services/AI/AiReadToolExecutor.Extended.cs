@@ -22,6 +22,12 @@ public partial class AiReadToolExecutor
     {
         switch (lowerToolName)
         {
+            case "get_client_details":
+                return await ExecuteGetClientDetailsAsync(permissions, arguments, query, ct);
+
+            case "get_ai_training_report":
+                return await ExecuteGetAiTrainingReportAsync(permissions, arguments, ct);
+
             case "search_organizations":
             {
                 var tenantService = _serviceProvider.GetRequiredService<ITenantService>();

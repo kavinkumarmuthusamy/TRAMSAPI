@@ -247,21 +247,7 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
             }
 
             case "search_jobs":
-            {
-                var driverScope = permissions.IsDriverOnly ? permissions.UserId : (long?)null;
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
-                    _jobService.GetAllAsync(tid, new JobFilterDto
-                    {
-                        TenantId = tid,
-                        VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
-                        DriverId = driverScope,
-                        FromDate = fromDate?.ToDateTime(TimeOnly.MinValue),
-                        ToDate = toDate?.ToDateTime(TimeOnly.MinValue),
-                        Search = query,
-                        PageNumber = 1,
-                        PageSize = 15
-                    }, ct), ct);
-            }
+                return await ExecuteSearchJobsEnhancedAsync(permissions, arguments, query, fromDate, toDate, ct);
 
             case "get_job_details":
             {
@@ -341,9 +327,14 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
                     TenantId = reportTid,
                     FromDate = fromDate,
                     ToDate = toDate,
+                    Search = query,
                     PageNumber = 1,
                     PageSize = 15
                 };
+
+                var customRep = await TryExecuteExtendedReportAsync(permissions, reportType, reportTid, fromDate, toDate, query, ct);
+                if (customRep.HasValue)
+                    return customRep.Value;
 
                 return reportType switch
                 {

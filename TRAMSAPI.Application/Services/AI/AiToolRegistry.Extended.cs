@@ -106,25 +106,64 @@ public partial class AiToolRegistry
                 ["toDate"] = Prop("string", "Optional YYYY-MM-DD")
             }, "logType")),
 
+        new("get_client_details",
+            "Get full Client / Customer profile details (phone, email, address, custom rate cards), billing summary (total billed, paid, pending balance), unpaid/not-paid job list, and recent jobs (or grouped unpaid balances across all clients).",
+            false, false, "jobs", "View",
+            Schema(new()
+            {
+                ["customerId"] = Prop("integer", "Optional client/customer ID"),
+                ["customerName"] = Prop("string", "Optional client/customer name or phone to look up"),
+                ["query"] = Prop("string", "Optional client search text"),
+                ["unpaidOnly"] = Prop("boolean", "Set true to highlight unpaid / pending balance jobs and clients"),
+                ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)"),
+                ["tenantName"] = Prop("string", "Optional target organization name (Developer only)")
+            })),
+
+        new("get_ai_training_report",
+            "Get AI usage metrics (total calls, local zero-token cache reuse, token cost) and approved/pending Local AI training feedback & rules report.",
+            false, false, "ai_usage", "View",
+            Schema(new()
+            {
+                ["days"] = Prop("integer", "Lookback window in days (1-365, default 30)"),
+                ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
+            })),
+
         new("create_rate_card",
-            "Propose creating a rate card for a vehicle, vehicle type, implement category/master, implement asset, or vehicle + implement combination (shows confirmation card before saving).",
+            "Propose creating a rate card for ANY ONE target scope (Vehicle Type, Vehicle, Implement Category/Master, or Implement Asset) or optional Vehicle + Implement pairing, with 1 or more unit rate lines (shows orange confirmation card before saving).",
             true, false, "rate_cards", "Create",
             Schema(new()
             {
                 ["rateCardName"] = Prop("string", "Optional descriptive name; auto-generated if omitted"),
+                ["targetQuery"] = Prop("string", "Target name/number when user did not label scope explicitly (e.g. '5 kalappai', 'kalappai', 'Tractor', 'TN36AB8461')"),
                 ["vehicleId"] = Prop("integer", "Optional specific vehicle ID"),
-                ["vehicleNumber"] = Prop("string", "Vehicle registration number or model (e.g. TN36AB8461 or Swaraj Nova)"),
+                ["vehicleNumber"] = Prop("string", "Optional vehicle registration number or model (e.g. TN36AB8461 or Swaraj Nova)"),
                 ["vehicleTypeId"] = Prop("integer", "Optional vehicle type ID"),
-                ["vehicleTypeName"] = Prop("string", "Vehicle type name (e.g. Tractor, Lorry) when targeting a vehicle category"),
+                ["vehicleTypeName"] = Prop("string", "Optional vehicle type name (e.g. Tractor, Lorry)"),
                 ["implementMasterId"] = Prop("integer", "Optional implement category/master ID"),
                 ["implementCategory"] = Prop("string", "Optional implement category/master name (e.g. kalappai, Rotator)"),
                 ["implementAssetId"] = Prop("integer", "Optional specific implement asset ID"),
-                ["implementName"] = Prop("string", "Optional implement asset code/name (e.g. IMP-0001, Spring kalappai)"),
+                ["implementName"] = Prop("string", "Optional implement asset code/name (e.g. 5KA001, 5 kalappai, Spring kalappai)"),
                 ["customerId"] = Prop("integer", "Optional customer ID; omit for General (All Customers)"),
                 ["customerName"] = Prop("string", "Optional customer name; omit or pass General for standard rate"),
                 ["unitType"] = Prop("string", "Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed"),
                 ["ratePerUnit"] = Prop("number", "Rate in INR per unit (> 0)"),
                 ["minUnits"] = Prop("number", "Optional minimum billable units (default 0)"),
+                ["rateItems"] = new Dictionary<string, object>
+                {
+                    ["type"] = "array",
+                    ["description"] = "Optional list of multiple rate unit lines when setting 2 or more units on one rate card",
+                    ["items"] = new Dictionary<string, object>
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new Dictionary<string, object>
+                        {
+                            ["unitType"] = Prop("string", "Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed"),
+                            ["ratePerUnit"] = Prop("number", "Rate in INR per unit (> 0)"),
+                            ["chargeType"] = Prop("string", "Optional Base_Vehicle_Charge, Implement_Charge, Extra_Unit_Charge"),
+                            ["minUnits"] = Prop("number", "Optional minimum units (default 0)")
+                        }
+                    }
+                },
                 ["waitingChargePerHour"] = Prop("number", "Optional waiting charge per hour in INR"),
                 ["chargeType"] = Prop("string", "Optional Base_Vehicle_Charge, Implement_Charge, Extra_Unit_Charge"),
                 ["description"] = Prop("string", "Optional notes")
@@ -157,11 +196,45 @@ public partial class AiToolRegistry
                 ["userId"] = Prop("integer", "Optional crew user ID"),
                 ["roleName"] = Prop("string", "Role: Driver, Loader/Unloader, Operator, Helper, or Conductor"),
                 ["salaryBasis"] = Prop("string", "Monthly_Fixed, Daily_Wage, Per_Hour, Per_Km, Per_Trip, Per_Ton, Per_Bag, Per_Acre, Percentage_Of_Job_Amount, or Fixed_Per_Job"),
-                ["salaryAmount"] = Prop("number", "Wage amount in INR (or percentage if Percentage_Of_Job_Amount)"),
-                ["defaultBata"] = Prop("number", "Optional default daily/trip bata allowance in INR"),
+                ["salaryAmount"] = Prop("number", "Wage amount in INR (>= 0.01) or percentage (0.01-100 if Percentage_Of_Job_Amount)"),
+                ["defaultBata"] = Prop("number", "Optional default daily/trip bata allowance in INR (>= 0)"),
                 ["vehicleNumber"] = Prop("string", "Optional specific vehicle registration number"),
+                ["vehicleTypeName"] = Prop("string", "Optional vehicle type scope e.g. Tractor, Lorry"),
+                ["implementName"] = Prop("string", "Optional implement asset code/name scope"),
+                ["isTemporaryOverride"] = Prop("boolean", "True only for temporary override rules (requires both staff user and effectiveTo date)"),
                 ["effectiveFrom"] = Prop("string", "Optional effective start date YYYY-MM-DD (defaults to today IST)"),
-                ["notes"] = Prop("string", "Optional notes")
+                ["effectiveTo"] = Prop("string", "Optional end date YYYY-MM-DD (>= effectiveFrom; required for temporary overrides)"),
+                ["notes"] = Prop("string", "Optional notes (max 255 chars)")
+            })),
+
+        new("update_job",
+            "Propose updating an existing rental job: dates, extending across multiple days (addDays / jobEndDate), status, location, readings, quantity, rate, implement, or notes (requires confirmation).",
+            true, false, "jobs", "Edit",
+            Schema(new()
+            {
+                ["jobId"] = Prop("integer", "Job ID"),
+                ["jobKey"] = Prop("string", "Job key e.g. JOB-0005"),
+                ["customerName"] = Prop("string", "Optional customer name to find target job if jobKey omitted"),
+                ["jobStartDate"] = Prop("string", "Optional updated YYYY-MM-DD start date"),
+                ["jobEndDate"] = Prop("string", "Optional updated YYYY-MM-DD end date (>= startDate; appends daily logs when extending)"),
+                ["addDays"] = Prop("integer", "Optional number of extra days to append (1-31)"),
+                ["workDates"] = new Dictionary<string, object>
+                {
+                    ["type"] = "array",
+                    ["description"] = "Optional explicit list of extra YYYY-MM-DD work dates to add to this job",
+                    ["items"] = new Dictionary<string, object> { ["type"] = "string" }
+                },
+                ["workLocation"] = Prop("string", "Optional updated site/village location"),
+                ["unitType"] = Prop("string", "Optional Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed"),
+                ["quantity"] = Prop("number", "Optional updated worked quantity per log (> 0)"),
+                ["ratePerUnit"] = Prop("number", "Optional updated rate in INR per unit (>= 0)"),
+                ["vehicleNumber"] = Prop("string", "Optional vehicle registration number for added days"),
+                ["implementName"] = Prop("string", "Optional implement code/name if vehicle requires implement"),
+                ["crewName"] = Prop("string", "Optional driver/crew name for added days"),
+                ["startReading"] = Prop("number", "Optional start meter reading"),
+                ["endReading"] = Prop("number", "Optional end meter reading (>= startReading)"),
+                ["jobStatus"] = Prop("string", "Optional status: Scheduled, In_Progress, Completed, or Cancelled"),
+                ["notes"] = Prop("string", "Optional updated notes")
             }))
     };
 }

@@ -17,6 +17,8 @@ public partial class AiWritePreviewService
         var vehicleIdArg = AiSecurityHelper.TryGetLong(args, "vehicleId");
         var vehicleNumberArg = AiSecurityHelper.TryGetString(args, "vehicleNumber");
         var jobStartDate = AiSecurityHelper.TryGetDateOnly(args, "jobStartDate") ?? IstToday();
+        var jobEndDateArg = AiSecurityHelper.TryGetDateOnly(args, "jobEndDate");
+        var numberOfDaysArg = AiSecurityHelper.TryGetLong(args, "numberOfDays");
         var workLocation = AiSecurityHelper.TryGetString(args, "workLocation");
         var unitStr = AiSecurityHelper.TryGetString(args, "unitType");
         var quantity = AiSecurityHelper.TryGetDecimal(args, "quantity");
@@ -27,8 +29,35 @@ public partial class AiWritePreviewService
         var crewName = AiSecurityHelper.TryGetString(args, "crewName");
         var startReading = AiSecurityHelper.TryGetDecimal(args, "startReading");
         var endReading = AiSecurityHelper.TryGetDecimal(args, "endReading");
-        var statusStr = AiSecurityHelper.TryGetString(args, "jobStatus") ?? "Scheduled";
+        var statusStr = AiSecurityHelper.TryGetString(args, "jobStatus");
         var notes = AiSecurityHelper.TryGetString(args, "notes");
+
+        if (ValidateLength(workLocation, 255, "Work location") is { } wlErr)
+            return ValidationError(wlErr);
+        if (ValidateLength(notes, 1000, "Job notes") is { } jnErr)
+            return ValidationError(jnErr);
+        if (startReading is < 0m || endReading is < 0m)
+            return ValidationError("Start reading and End reading cannot be negative.");
+        if (startReading.HasValue && endReading.HasValue && endReading.Value < startReading.Value)
+            return ValidationError($"End reading ({endReading.Value:0.##}) cannot be less than Start reading ({startReading.Value:0.##}).");
+        if (!TryParseStrictEnum<JobStatusType>(statusStr, JobStatusType.Scheduled, out var jobStatus))
+            return ValidationError("Invalid job status. Use Scheduled, In_Progress, or Completed.");
+        if (jobStatus == JobStatusType.Cancelled)
+            return ValidationError("New jobs cannot be created directly as Cancelled.");
+        if (jobStatus == JobStatusType.Completed && startReading.HasValue && !endReading.HasValue)
+            return ValidationError("End reading is required when creating a Completed job with a Start reading.");
+        if (jobStatus == JobStatusType.Scheduled && jobStartDate < IstToday())
+            return ValidationError("Scheduled Date cannot be earlier than today.");
+
+        if (jobEndDateArg.HasValue && jobEndDateArg.Value < jobStartDate)
+            return ValidationError("JobEndDate cannot be earlier than JobStartDate.");
+        if (numberOfDaysArg is < 1 or > 31)
+            return ValidationError("Number of days (`numberOfDays`) must be between 1 and 31.");
+
+        var effectiveEndDate = jobEndDateArg ?? (numberOfDaysArg.HasValue ? jobStartDate.AddDays((int)numberOfDaysArg.Value - 1) : jobStartDate);
+        var dayCount = effectiveEndDate.DayNumber - jobStartDate.DayNumber + 1;
+        if (dayCount > 31)
+            return ValidationError("Multi-day job creation via AI is limited to 31 days at a time.");
 
         var resolvedCustomerLabel = customerName;
         if (!customerId.HasValue || customerId.Value <= 0)
@@ -72,6 +101,34 @@ public partial class AiWritePreviewService
         var setup = setupRes.Data;
         var resolvedVehicleLabel = setup.VehicleNumber;
 
+        var vehDetailsRes = await _vehicleService.GetByIdAsync(setup.VehicleId, permissions.TenantId);
+        if (vehDetailsRes.Success && vehDetailsRes.Data != null &&
+            (vehDetailsRes.Data.VehicleStatus == Status.Inactive || vehDetailsRes.Data.VehicleStatus == Status.Maintenance))
+        {
+            return ValidationError($"Vehicle {resolvedVehicleLabel} is currently {vehDetailsRes.Data.VehicleStatus} and cannot be assigned to a job.");
+        }
+
+        if (jobStatus == JobStatusType.Scheduled)
+        {
+            var existingOnRange = await _jobService.GetAllAsync(permissions.TenantId, new JobFilterDto
+            {
+                TenantId = permissions.TenantId,
+                VehicleId = setup.VehicleId,
+                FromDate = jobStartDate.ToDateTime(TimeOnly.MinValue),
+                ToDate = effectiveEndDate.ToDateTime(TimeOnly.MinValue),
+                PageSize = 40
+            }, ct);
+            for (var d = 0; d < dayCount; d++)
+            {
+                var checkDate = jobStartDate.AddDays(d);
+                var conflict = (existingOnRange.Data?.Items ?? Array.Empty<JobDto>()).FirstOrDefault(j =>
+                    j.JobStatus is JobStatusType.Scheduled or JobStatusType.In_Progress &&
+                    j.VehicleLogs.Any(vl => vl.VehicleId == setup.VehicleId && vl.WorkDate == checkDate));
+                if (conflict != null)
+                    return ValidationError($"Vehicle {resolvedVehicleLabel} is already scheduled on {checkDate:yyyy-MM-dd} ({conflict.JobKey}).");
+            }
+        }
+
         string? resolvedImplementLabel = null;
         if (setup.IsImplement && !implementAssetId.HasValue)
         {
@@ -112,16 +169,19 @@ public partial class AiWritePreviewService
             implementAssetId = null;
         }
 
-        if (!Enum.TryParse<UnitsType>(unitStr, true, out var unitType))
-            unitType = UnitsType.Hours;
+        if (!TryParseStrictEnum<UnitsType>(unitStr, UnitsType.Hours, out var unitType))
+            return ValidationError("Invalid unit type. Use Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed.");
 
-        long? rateCardId = null;
         var matchingRate = setup.RateCards
             .SelectMany(rc => rc.Items.Select(item => new { rc.RateCardId, item }))
             .FirstOrDefault(x => x.item.UnitType == unitType)
             ?? setup.RateCards
                 .SelectMany(rc => rc.Items.Select(item => new { rc.RateCardId, item }))
                 .FirstOrDefault();
+
+        long? rateCardId = null;
+        if (ratePerUnit.HasValue && ratePerUnit.Value < 0m)
+            return ValidationError("Rate per unit cannot be negative.");
 
         if ((!ratePerUnit.HasValue || ratePerUnit.Value <= 0) && matchingRate != null)
         {
@@ -130,12 +190,22 @@ public partial class AiWritePreviewService
             if (string.IsNullOrWhiteSpace(unitStr))
                 unitType = matchingRate.item.UnitType;
         }
+        else if (matchingRate != null && matchingRate.item.UnitType == unitType && ratePerUnit == matchingRate.item.UnitRate)
+        {
+            rateCardId = matchingRate.RateCardId;
+        }
 
         if (quantity == null || quantity.Value <= 0 || ratePerUnit == null || ratePerUnit.Value <= 0)
         {
             return new AiWritePreviewOutcome(false, false, true,
                 $"To create a job for {resolvedCustomerLabel} on {resolvedVehicleLabel}, specify the worked quantity (e.g. hours/days/trips) and rate per unit.",
                 null, new());
+        }
+
+        if (rateCardId.HasValue && matchingRate is { item: { IsMandatory: true, MinUnits: > 0 } } &&
+            quantity.Value < matchingRate.item.MinUnits.Value)
+        {
+            return ValidationError($"Quantity ({quantity.Value:0.##}) cannot be less than the mandatory minimum {matchingRate.item.MinUnits.Value:0.##} {matchingRate.item.UnitType} on the matched rate card.");
         }
 
         long crewRoleId = 4;
@@ -157,14 +227,14 @@ public partial class AiWritePreviewService
             }
         }
 
-        if (!Enum.TryParse<JobStatusType>(statusStr, true, out var jobStatus))
-            jobStatus = JobStatusType.Scheduled;
-
-        var totalAmount = Math.Round(quantity.Value * ratePerUnit.Value, 2, MidpointRounding.AwayFromZero);
+        var perDayAmount = Math.Round(quantity.Value * ratePerUnit.Value, 2, MidpointRounding.AwayFromZero);
+        var totalAmount = Math.Round(perDayAmount * dayCount, 2, MidpointRounding.AwayFromZero);
         var payload = new
         {
             CustomerId = customerId.Value,
             JobStartDate = jobStartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            JobEndDate = dayCount > 1 || jobEndDateArg.HasValue ? effectiveEndDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null,
+            DayCount = dayCount,
             WorkLocation = workLocation,
             VehicleId = setup.VehicleId,
             ImplementAssetId = implementAssetId,
@@ -181,12 +251,19 @@ public partial class AiWritePreviewService
             Notes = notes
         };
 
+        var dateLabel = dayCount > 1
+            ? $"{jobStartDate:yyyy-MM-dd} → {effectiveEndDate:yyyy-MM-dd} ({dayCount} days)"
+            : jobStartDate.ToString("yyyy-MM-dd");
+        var billingLabel = dayCount > 1
+            ? $"{dayCount} days × {quantity.Value:0.##} {unitType} × ₹{ratePerUnit.Value:N2} = ₹{totalAmount:N2}"
+            : $"{quantity.Value:0.##} {unitType} × ₹{ratePerUnit.Value:N2} = ₹{totalAmount:N2}";
+
         var changes = new List<AiFieldDiffDto>
         {
             new() { Field = "Customer", Before = "-", After = resolvedCustomerLabel! },
             new() { Field = "Vehicle", Before = "-", After = resolvedVehicleLabel },
-            new() { Field = "Work Date", Before = "-", After = jobStartDate.ToString("yyyy-MM-dd") },
-            new() { Field = "Billing", Before = "-", After = $"{quantity.Value:0.##} {unitType} × ₹{ratePerUnit.Value:N2} = ₹{totalAmount:N2}" },
+            new() { Field = dayCount > 1 ? "Date Range" : "Work Date", Before = "-", After = dateLabel },
+            new() { Field = "Billing", Before = "-", After = billingLabel },
             new() { Field = "Status", Before = "-", After = jobStatus.ToString() }
         };
         if (!string.IsNullOrWhiteSpace(resolvedImplementLabel))
@@ -198,7 +275,7 @@ public partial class AiWritePreviewService
 
         return await PersistProposalAsync(
             permissions, convId, tool, "Job", null, $"{resolvedCustomerLabel} · {resolvedVehicleLabel}",
-            $"Create {jobStatus} job for {resolvedCustomerLabel} with {resolvedVehicleLabel} (₹{totalAmount:N2}) on {jobStartDate:yyyy-MM-dd}",
+            $"Create {jobStatus} job for {resolvedCustomerLabel} with {resolvedVehicleLabel} (₹{totalAmount:N2}) {(dayCount > 1 ? $"from {jobStartDate:yyyy-MM-dd} to {effectiveEndDate:yyyy-MM-dd}" : $"on {jobStartDate:yyyy-MM-dd}")}",
             payload, changes, ct);
     }
 }

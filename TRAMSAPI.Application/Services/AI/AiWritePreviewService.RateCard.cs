@@ -1,26 +1,24 @@
-using System.Globalization;
 using TRAMSAPI.Application.DTOs.AI;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Operations;
 using TRAMSAPI.Application.Interfaces;
-using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Application.Services;
 
 public partial class AiWritePreviewService
 {
     private const string RateCardGuidancePrompt =
-        "To add a new rate card in TRAMS, please share the details:\n\n" +
-        "1. **Vehicle / Model** (e.g., Swaraj Nova TN36AB8461 or Tractor)\n" +
-        "2. **Implement / Implement Category** *(if applicable — e.g., kalappai, Rotator, IMP-0001)*\n" +
-        "3. **Client / Customer Name** *(specific client, or leave as General)*\n" +
-        "4. **Unit Type** *(Hours, Days, Kilometers, Acre, Trip, Load, Ton, Bag, Feet, Fixed)*\n" +
-        "5. **Rate per Unit** *(in INR, e.g., 1000)*";
+        "To add a new rate card in TRAMS, share any ONE required target + 1 or more rate lines:\n\n" +
+        "1. **Applies To (any 1 required)**: **Vehicle Type** (Tractor, Lorry), **Specific Vehicle** (TN36AB8461), **Implement Category** (kalappai, Rotator), or **Implement Asset** (5 kalappai, 5KA001)\n" +
+        "2. **Paired Implement / Vehicle** *(optional — e.g., Tractor + kalappai; skip if only 1 target)*\n" +
+        "3. **Client / Customer Name** *(optional — leave out for General / All Customers)*\n" +
+        "4. **Billing Rate Lines (1, 2 or more)**: e.g. `Hours 1000` or `Hours 1000, Acre 1500, Waiting 200`";
 
     private async Task<AiWritePreviewOutcome> PrepareCreateRateCardAsync(
         AiPermissionSnapshot permissions, long convId, AiToolDescriptor tool, Dictionary<string, object?> args, CancellationToken ct)
     {
         var rateCardNameArg = AiSecurityHelper.TryGetString(args, "rateCardName");
+        var targetQueryArg = AiSecurityHelper.TryGetString(args, "targetQuery");
         var vehicleIdArg = AiSecurityHelper.TryGetLong(args, "vehicleId");
         var vehicleNumberArg = AiSecurityHelper.TryGetString(args, "vehicleNumber");
         var vehicleTypeIdArg = AiSecurityHelper.TryGetLong(args, "vehicleTypeId");
@@ -32,19 +30,19 @@ public partial class AiWritePreviewService
         var implNameArg = AiSecurityHelper.TryGetString(args, "implementName");
         var customerIdArg = AiSecurityHelper.TryGetLong(args, "customerId");
         var customerNameArg = AiSecurityHelper.TryGetString(args, "customerName");
-        var unitStr = AiSecurityHelper.TryGetString(args, "unitType");
-        var ratePerUnit = AiSecurityHelper.TryGetDecimal(args, "ratePerUnit");
-        var minUnits = AiSecurityHelper.TryGetDecimal(args, "minUnits") ?? 0m;
         var waitingCharge = AiSecurityHelper.TryGetDecimal(args, "waitingChargePerHour");
-        var chargeTypeStr = AiSecurityHelper.TryGetString(args, "chargeType");
         var description = AiSecurityHelper.TryGetString(args, "description");
 
         long? vehicleId = null;
         string? resolvedVehicleLabel = null;
         long? vehicleTypeId = null;
         string? resolvedVehicleTypeLabel = null;
+        long? implementMasterId = null;
+        string? resolvedImplCategoryLabel = null;
+        long? implementAssetId = null;
+        string? resolvedImplAssetLabel = null;
 
-        if (vehicleIdArg is > 0 || !string.IsNullOrWhiteSpace(vehicleNumberArg))
+        if (vehicleIdArg is > 0 || !IsSkipToken(vehicleNumberArg))
         {
             var (vId, vLabel, vIssue) = await ResolveRateCardVehicleAsync(
                 permissions.TenantId, vehicleIdArg, vehicleNumberArg, ct);
@@ -53,7 +51,7 @@ public partial class AiWritePreviewService
             resolvedVehicleLabel = vLabel;
         }
 
-        if (!vehicleId.HasValue && (vehicleTypeIdArg is > 0 || !string.IsNullOrWhiteSpace(vehicleTypeNameArg)))
+        if (!vehicleId.HasValue && (vehicleTypeIdArg is > 0 || !IsSkipToken(vehicleTypeNameArg)))
         {
             var (vtId, vtLabel, vtIssue) = await ResolveRateCardVehicleTypeAsync(
                 permissions.TenantId, vehicleTypeIdArg, vehicleTypeNameArg, ct);
@@ -62,21 +60,18 @@ public partial class AiWritePreviewService
             resolvedVehicleTypeLabel = vtLabel;
         }
 
-        long? implementMasterId = null;
-        string? resolvedImplCategoryLabel = null;
-        long? implementAssetId = null;
-        string? resolvedImplAssetLabel = null;
-
-        if (implMasterIdArg is > 0 || !string.IsNullOrWhiteSpace(implCategoryArg))
+        if (implMasterIdArg is > 0 || !IsSkipToken(implCategoryArg))
         {
-            var (imId, imLabel, imIssue) = await ResolveRateCardImplementMasterAsync(
+            var (imId, imLabel, aId, aLabel, imIssue) = await ResolveRateCardImplementCategoryWithAssetFallbackAsync(
                 permissions.TenantId, implMasterIdArg, implCategoryArg, ct);
             if (imIssue != null) return imIssue;
             implementMasterId = imId;
             resolvedImplCategoryLabel = imLabel;
+            implementAssetId = aId;
+            resolvedImplAssetLabel = aLabel;
         }
 
-        if (!implementMasterId.HasValue && (implAssetIdArg is > 0 || !string.IsNullOrWhiteSpace(implNameArg)))
+        if (!implementMasterId.HasValue && !implementAssetId.HasValue && (implAssetIdArg is > 0 || !IsSkipToken(implNameArg)))
         {
             var (iaId, iaLabel, fallbackMasterId, fallbackMasterLabel, iaIssue) =
                 await ResolveRateCardImplementAssetOrMasterAsync(permissions.TenantId, implAssetIdArg, implNameArg, ct);
@@ -87,12 +82,42 @@ public partial class AiWritePreviewService
             resolvedImplCategoryLabel ??= fallbackMasterLabel;
         }
 
+        if (!vehicleId.HasValue && !vehicleTypeId.HasValue && !implementMasterId.HasValue && !implementAssetId.HasValue
+            && !IsSkipToken(targetQueryArg))
+        {
+            var resolved = await ResolveGenericRateCardTargetAsync(permissions.TenantId, targetQueryArg!, ct);
+            if (resolved.Error != null) return resolved.Error;
+            vehicleId = resolved.VehicleId;
+            vehicleTypeId = resolved.VehicleTypeId;
+            implementMasterId = resolved.MasterId;
+            implementAssetId = resolved.AssetId;
+            resolvedVehicleLabel = resolved.VehLabel;
+            resolvedVehicleTypeLabel = resolved.VtLabel;
+            resolvedImplCategoryLabel = resolved.MasterLabel;
+            resolvedImplAssetLabel = resolved.AssetLabel;
+        }
+
         var hasTarget = vehicleId.HasValue || vehicleTypeId.HasValue || implementMasterId.HasValue || implementAssetId.HasValue;
-        var unitParsed = TryParseUnitType(unitStr, out var unitType);
-        if (!hasTarget || !unitParsed || !ratePerUnit.HasValue || ratePerUnit.Value <= 0)
+        if (waitingCharge is < 0m)
+            return ValidationError("Waiting charge per hour cannot be negative.");
+
+        if (ValidateLength(description, 500, "Description") is { } rcLenErr)
+            return ValidationError(rcLenErr);
+
+        var rateLines = ExtractRateLineSpecs(args, out var hasInvalidLine);
+        if (hasInvalidLine)
+            return ValidationError("Every rate unit line must have a valid positive rate (> 0) and non-negative minimum units.");
+
+        if (!hasTarget || rateLines.Count == 0)
         {
             return new AiWritePreviewOutcome(false, false, true, RateCardGuidancePrompt, null, new());
         }
+
+        var duplicateLine = rateLines
+            .GroupBy(r => (r.ChargeType, r.UnitType))
+            .FirstOrDefault(g => g.Count() > 1);
+        if (duplicateLine != null)
+            return ValidationError($"Duplicate rate line for {duplicateLine.Key.ChargeType} ({duplicateLine.Key.UnitType}). Use distinct charge or unit types.");
 
         long? customerId = null;
         var customerLabel = "General (All Customers)";
@@ -126,16 +151,12 @@ public partial class AiWritePreviewService
                     matches.Select(c => new AiClarificationOptionDto
                     {
                         Label = $"{c.Name} ({c.PhoneNo})",
-                        Value = $"Create rate card for customerId {c.UserId} ({c.Name}) rate {ratePerUnit.Value:0.##} per {unitType}"
+                        Value = $"Create rate card for customerId {c.UserId} ({c.Name})"
                     }).ToList());
             }
             customerId = matches[0].UserId;
             customerLabel = matches[0].Name;
         }
-
-        var chargeType = Enum.TryParse<ChargeType>(chargeTypeStr, true, out var parsedCharge)
-            ? parsedCharge
-            : ChargeType.Base_Vehicle_Charge;
 
         var targetParts = new List<string>();
         if (!string.IsNullOrWhiteSpace(resolvedVehicleLabel)) targetParts.Add(resolvedVehicleLabel);
@@ -144,12 +165,17 @@ public partial class AiWritePreviewService
         else if (!string.IsNullOrWhiteSpace(resolvedImplAssetLabel)) targetParts.Add(resolvedImplAssetLabel);
         var targetLabel = string.Join(" · ", targetParts);
 
+        var unitSummarySuffix = rateLines.Count == 1
+            ? rateLines[0].UnitType.ToString()
+            : string.Join(" + ", rateLines.Select(r => r.UnitType.ToString()));
+
         var rateCardName = !string.IsNullOrWhiteSpace(rateCardNameArg)
             ? rateCardNameArg.Trim()
-            : $"{targetLabel} ({unitType})";
+            : $"{targetLabel} ({unitSummarySuffix})";
         if (rateCardName.Length > 150)
             rateCardName = rateCardName[..150];
 
+        var firstLine = rateLines[0];
         var payload = new
         {
             RateCardName = rateCardName,
@@ -159,10 +185,17 @@ public partial class AiWritePreviewService
             ImplementAssetId = implementAssetId,
             CustomerId = customerId,
             WaitingChargePerHour = waitingCharge,
-            ChargeType = (int)chargeType,
-            UnitType = (int)unitType,
-            RatePerUnit = ratePerUnit.Value,
-            MinUnits = minUnits,
+            ChargeType = (int)firstLine.ChargeType,
+            UnitType = (int)firstLine.UnitType,
+            RatePerUnit = firstLine.UnitRate,
+            MinUnits = firstLine.MinUnits,
+            Items = rateLines.Select(r => new
+            {
+                ChargeType = (int)r.ChargeType,
+                UnitType = (int)r.UnitType,
+                UnitRate = r.UnitRate,
+                MinUnits = r.MinUnits
+            }).ToList(),
             Description = description
         };
 
@@ -179,12 +212,18 @@ public partial class AiWritePreviewService
         if (!string.IsNullOrWhiteSpace(resolvedImplAssetLabel))
             changes.Add(new() { Field = "Implement Asset", Before = "-", After = resolvedImplAssetLabel });
         changes.Add(new() { Field = "Client / Scope", Before = "-", After = customerLabel });
-        changes.Add(new() { Field = "Unit Type", Before = "-", After = unitType.ToString() });
-        changes.Add(new() { Field = "Rate per Unit", Before = "-", After = $"₹{ratePerUnit.Value:N2} / {unitType}" });
+
+        for (var i = 0; i < rateLines.Count; i++)
+        {
+            var ln = rateLines[i];
+            var lbl = rateLines.Count == 1 ? "Unit Rate" : $"Rate Line #{i + 1}";
+            changes.Add(new() { Field = lbl, Before = "-", After = $"₹{ln.UnitRate:N2} / {ln.UnitType}" });
+        }
         if (waitingCharge is > 0)
             changes.Add(new() { Field = "Waiting Charge / Hr", Before = "-", After = $"₹{waitingCharge.Value:N2}" });
 
-        var summary = $"Create Rate Card '{rateCardName}' — ₹{ratePerUnit.Value:N2} per {unitType} ({customerLabel})";
+        var rateDesc = string.Join(", ", rateLines.Select(r => $"₹{r.UnitRate:N2}/{r.UnitType}"));
+        var summary = $"Create Rate Card '{rateCardName}' — {rateDesc} ({customerLabel})";
         return await PersistProposalAsync(
             permissions, convId, tool, "RateCard", null, rateCardName, summary, payload, changes, ct);
     }
