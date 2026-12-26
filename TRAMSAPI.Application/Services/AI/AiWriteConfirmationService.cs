@@ -23,6 +23,10 @@ public partial class AiWriteConfirmationService : IAiWriteConfirmationService
     private readonly IJobPaymentService _paymentService;
     private readonly IAmountTallyService _tallyService;
     private readonly IJobService _jobService;
+    private readonly IRateCardService _rateCardService;
+    private readonly IUserService _userService;
+    private readonly IDriverService _driverService;
+    private readonly ISalaryConfigService _salaryConfigService;
 
     public AiWriteConfirmationService(
         IAiRepository aiRepo,
@@ -32,7 +36,11 @@ public partial class AiWriteConfirmationService : IAiWriteConfirmationService
         IVehicleMaintenanceRecordService maintenanceService,
         IJobPaymentService paymentService,
         IAmountTallyService tallyService,
-        IJobService jobService)
+        IJobService jobService,
+        IRateCardService rateCardService,
+        IUserService userService,
+        IDriverService driverService,
+        ISalaryConfigService salaryConfigService)
     {
         _aiRepo = aiRepo;
         _permissionChecker = permissionChecker;
@@ -42,6 +50,10 @@ public partial class AiWriteConfirmationService : IAiWriteConfirmationService
         _paymentService = paymentService;
         _tallyService = tallyService;
         _jobService = jobService;
+        _rateCardService = rateCardService;
+        _userService = userService;
+        _driverService = driverService;
+        _salaryConfigService = salaryConfigService;
     }
 
     public async Task<ServiceResult<AiConfirmActionResponseDto>> ConfirmAsync(

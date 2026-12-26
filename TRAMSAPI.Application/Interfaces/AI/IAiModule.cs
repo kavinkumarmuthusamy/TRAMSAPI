@@ -33,6 +33,8 @@ public sealed record AiPermissionSnapshot(
     IReadOnlyList<string> Roles,
     IReadOnlyDictionary<string, IReadOnlySet<string>> MenuActions)
 {
+    public bool IsAllTenantsScope => IsFullAccess && TenantId == 0;
+
     public bool HasPermission(string menuKey, string actionName)
     {
         if (IsFullAccess) return true;
@@ -72,6 +74,7 @@ public interface IAiKeepAliveMonitor
 public interface IAiRepository
 {
     Task<string> GetCompanyNameAsync(long tenantId, CancellationToken ct = default);
+    Task<IReadOnlyList<(long TenantId, string BusinessName)>> GetActiveTenantListAsync(CancellationToken ct = default);
     Task<(string UserName, bool IsSystemUser, IReadOnlyList<(long RoleId, string RoleName)> Roles)?> GetActiveUserIdentityAsync(long tenantId, long userId, CancellationToken ct = default);
     Task<AiConversation> CreateConversationAsync(AiConversation entity, CancellationToken ct = default);
     Task<AiConversation?> GetConversationAsync(long tenantId, long userId, long conversationId, CancellationToken ct = default);

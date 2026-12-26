@@ -18,11 +18,27 @@ public partial class AiRepository : IAiRepository
 
     public async Task<string> GetCompanyNameAsync(long tenantId, CancellationToken ct = default)
     {
+        if (tenantId == 0)
+            return "All Organizations";
+
         return await _context.TenantMasters
             .AsNoTracking()
             .Where(t => t.TenantId == tenantId)
             .Select(t => t.BusinessName)
             .FirstOrDefaultAsync(ct) ?? $"Tenant #{tenantId}";
+    }
+
+    public async Task<IReadOnlyList<(long TenantId, string BusinessName)>> GetActiveTenantListAsync(CancellationToken ct = default)
+    {
+        var list = await _context.TenantMasters
+            .AsNoTracking()
+            .Where(t => t.IsActive && !t.IsDelete)
+            .OrderBy(t => t.TenantId)
+            .Take(50)
+            .Select(t => new { t.TenantId, t.BusinessName })
+            .ToListAsync(ct);
+
+        return list.Select(t => (t.TenantId, t.BusinessName)).ToList();
     }
 
     public async Task<(string UserName, bool IsSystemUser, IReadOnlyList<(long RoleId, string RoleName)> Roles)?> GetActiveUserIdentityAsync(
@@ -33,7 +49,6 @@ public partial class AiRepository : IAiRepository
         var user = await _context.Users
             .AsNoTracking()
             .Where(u => u.UserId == userId &&
-                        u.TenantId == tenantId &&
                         u.IsActive &&
                         !u.IsDelete &&
                         u.Tenant != null &&
@@ -41,6 +56,7 @@ public partial class AiRepository : IAiRepository
                         !u.Tenant.IsDelete)
             .Select(u => new
             {
+                u.TenantId,
                 u.Name,
                 u.IsSystemUser,
                 Roles = u.UserRoleMappings
@@ -51,6 +67,23 @@ public partial class AiRepository : IAiRepository
             .FirstOrDefaultAsync(ct);
 
         if (user == null) return null;
+
+        if (user.TenantId != tenantId)
+        {
+            var isDeveloper = user.IsSystemUser ||
+                              user.Roles.Any(r => string.Equals(r.RoleName, "Developer", StringComparison.OrdinalIgnoreCase));
+            if (!isDeveloper)
+                return null;
+
+            if (tenantId > 0)
+            {
+                var targetExists = await _context.TenantMasters
+                    .AsNoTracking()
+                    .AnyAsync(t => t.TenantId == tenantId && t.IsActive && !t.IsDelete, ct);
+                if (!targetExists)
+                    return null;
+            }
+        }
 
         return (user.Name, user.IsSystemUser, user.Roles.Select(r => (r.RoleId, r.RoleName)).ToList());
     }
@@ -122,7 +155,7 @@ public partial class AiRepository : IAiRepository
         var cutoff = DateTime.UtcNow.AddDays(-days);
         var rows = await _context.AiUsageLogs
             .AsNoTracking()
-            .Where(u => u.TenantId == tenantId && u.CreatedAt >= cutoff)
+            .Where(u => (tenantId == 0 || u.TenantId == tenantId) && u.CreatedAt >= cutoff)
             .GroupBy(u => new { u.ProviderKey, u.ModelName, u.Purpose })
             .Select(g => new AiUsageBreakdownRowDto
             {
@@ -158,7 +191,7 @@ public partial class AiRepository : IAiRepository
     public async Task<IReadOnlyList<AiAuditLogDto>> GetAuditLogsAsync(long tenantId, int take = 50, CancellationToken ct = default) =>
         await _context.AiAuditLogs
             .AsNoTracking()
-            .Where(a => a.TenantId == tenantId)
+            .Where(a => tenantId == 0 || a.TenantId == tenantId)
             .OrderByDescending(a => a.CreatedAt)
             .Take(take)
             .Select(a => new AiAuditLogDto
@@ -224,7 +257,7 @@ public partial class AiRepository : IAiRepository
     public async Task<IReadOnlyList<AiFeedbackDto>> ListFeedbackAsync(long tenantId, int take = 50, CancellationToken ct = default) =>
         await _context.AiFeedbacks
             .AsNoTracking()
-            .Where(f => f.TenantId == tenantId)
+            .Where(f => tenantId == 0 || f.TenantId == tenantId)
             .OrderByDescending(f => f.CreatedAt)
             .Take(take)
             .Select(f => new AiFeedbackDto

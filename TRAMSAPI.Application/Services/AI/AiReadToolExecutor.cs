@@ -9,12 +9,14 @@ using TRAMSAPI.Application.Interfaces;
 
 namespace TRAMSAPI.Application.Services;
 
-public class AiReadToolExecutor : IAiReadToolExecutor
+public partial class AiReadToolExecutor : IAiReadToolExecutor
 {
+    private readonly IServiceProvider _serviceProvider;
     private readonly IExpenseService _expenseService;
     private readonly IExpenseCategoryService _expenseCategoryService;
     private readonly IVehicleService _vehicleService;
     private readonly IImplementAssetService _implementService;
+    private readonly IImplementationMasterService _implementationMasterService;
     private readonly IDriverService _driverService;
     private readonly IJobService _jobService;
     private readonly IJobPaymentService _paymentService;
@@ -25,10 +27,12 @@ public class AiReadToolExecutor : IAiReadToolExecutor
     private readonly IAiToolRegistry _toolRegistry;
 
     public AiReadToolExecutor(
+        IServiceProvider serviceProvider,
         IExpenseService expenseService,
         IExpenseCategoryService expenseCategoryService,
         IVehicleService vehicleService,
         IImplementAssetService implementService,
+        IImplementationMasterService implementationMasterService,
         IDriverService driverService,
         IJobService jobService,
         IJobPaymentService paymentService,
@@ -38,10 +42,12 @@ public class AiReadToolExecutor : IAiReadToolExecutor
         IReportService reportService,
         IAiToolRegistry toolRegistry)
     {
+        _serviceProvider = serviceProvider;
         _expenseService = expenseService;
         _expenseCategoryService = expenseCategoryService;
         _vehicleService = vehicleService;
         _implementService = implementService;
+        _implementationMasterService = implementationMasterService;
         _driverService = driverService;
         _jobService = jobService;
         _paymentService = paymentService;
@@ -72,164 +78,224 @@ public class AiReadToolExecutor : IAiReadToolExecutor
             }));
         }
 
-        var tenantId = permissions.TenantId;
         var query = AiSecurityHelper.TryGetString(arguments, "query");
         var fromDate = AiSecurityHelper.TryGetDateOnly(arguments, "fromDate");
         var toDate = AiSecurityHelper.TryGetDateOnly(arguments, "toDate");
+
+        var extResult = await TryExecuteExtendedReadToolAsync(
+            permissions, tool.Name.ToLowerInvariant(), arguments, query, fromDate, toDate, ct);
+        if (extResult.HasValue)
+            return extResult.Value;
 
         switch (tool.Name.ToLowerInvariant())
         {
             case "search_expenses":
             {
-                var res = await _expenseService.GetAllAsync(new ExpenseFilterDto
-                {
-                    TenantId = tenantId,
-                    VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
-                    FromDate = fromDate,
-                    ToDate = toDate,
-                    PaymentMode = AiSecurityHelper.TryGetString(arguments, "paymentMode"),
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                });
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _expenseService.GetAllAsync(new ExpenseFilterDto
+                    {
+                        TenantId = tid,
+                        VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
+                        FromDate = fromDate,
+                        ToDate = toDate,
+                        PaymentMode = AiSecurityHelper.TryGetString(arguments, "paymentMode"),
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }), ct);
             }
 
             case "get_expense_summary":
             {
-                var res = await _expenseService.GetSummaryAsync(new ExpenseFilterDto
+                var targets = await ResolveTargetTenantsAsync(permissions, arguments, ct);
+                if (targets.Count == 1 && !permissions.IsAllTenantsScope)
                 {
-                    TenantId = tenantId,
-                    VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
-                    FromDate = fromDate,
-                    ToDate = toDate,
-                    Search = query
-                });
-                return WrapServiceResult(res);
+                    var res = await _expenseService.GetSummaryAsync(new ExpenseFilterDto
+                    {
+                        TenantId = targets[0].TenantId,
+                        VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
+                        FromDate = fromDate,
+                        ToDate = toDate,
+                        Search = query
+                    });
+                    return WrapServiceResult(res);
+                }
+
+                decimal grandTotal = 0m;
+                int grandCount = 0;
+                foreach (var (tid, _) in targets)
+                {
+                    var r = await _expenseService.GetSummaryAsync(new ExpenseFilterDto
+                    {
+                        TenantId = tid,
+                        VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
+                        FromDate = fromDate,
+                        ToDate = toDate,
+                        Search = query
+                    });
+                    if (r.Success && r.Data != null)
+                    {
+                        grandTotal += r.Data.TotalAmount;
+                        grandCount += r.Data.TotalCount;
+                    }
+                }
+                return (true, JsonSerializer.Serialize(new
+                {
+                    TotalAmount = grandTotal,
+                    TotalCount = grandCount,
+                    Scope = targets.Count > 1 ? "AllOrganizations" : (targets.FirstOrDefault().BusinessName ?? "Organization")
+                }));
             }
 
             case "search_expense_categories":
             {
-                var res = await _expenseCategoryService.GetAllAsync(new ExpenseCategoryFilterDto
-                {
-                    TenantId = tenantId,
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 25
-                });
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _expenseCategoryService.GetAllAsync(new ExpenseCategoryFilterDto
+                    {
+                        TenantId = tid,
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 25
+                    }), ct);
             }
 
             case "search_vehicles":
             {
-                var res = await _vehicleService.GetAllAsync(tenantId, new PaginationFilterDto
-                {
-                    TenantId = tenantId,
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                });
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _vehicleService.GetAllAsync(tid, new PaginationFilterDto
+                    {
+                        TenantId = tid,
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }), ct);
             }
 
             case "get_vehicle_details":
             {
                 var vehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId") ?? 0;
                 if (vehicleId <= 0) return (false, "{\"error\":\"vehicleId is required.\"}");
-                var res = await _vehicleService.GetByIdAsync(vehicleId, tenantId);
-                return WrapServiceResult(res);
+                var targets = await ResolveTargetTenantsAsync(permissions, arguments, ct);
+                foreach (var (tid, _) in targets)
+                {
+                    var res = await _vehicleService.GetByIdAsync(vehicleId, tid);
+                    if (res.Success && res.Data != null) return WrapServiceResult(res);
+                }
+                return (false, "{\"error\":\"Vehicle not found.\"}");
             }
 
             case "search_implements":
             {
-                var res = await _implementService.GetAllAsync(tenantId, new ImplementAssetFilterDto
+                var kind = AiSecurityHelper.TryGetString(arguments, "kind");
+                if (string.Equals(kind, "masters", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(kind, "master", StringComparison.OrdinalIgnoreCase))
                 {
-                    TenantId = tenantId,
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                }, ct);
-                return WrapServiceResult(res);
+                    return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                        _implementationMasterService.GetAllAsync(tid, new PaginationFilterDto
+                        {
+                            TenantId = tid,
+                            Search = query,
+                            PageNumber = 1,
+                            PageSize = 25
+                        }, ct: ct), ct);
+                }
+
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _implementService.GetAllAsync(tid, new ImplementAssetFilterDto
+                    {
+                        TenantId = tid,
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }, ct), ct);
             }
 
             case "search_drivers":
             {
-                var res = await _driverService.GetAllAsync(tenantId, new DriverFilterDto
-                {
-                    TenantId = tenantId,
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                }, ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _driverService.GetAllAsync(tid, new DriverFilterDto
+                    {
+                        TenantId = tid,
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }, ct), ct);
             }
 
             case "search_customers":
             {
-                var res = await _jobService.GetCustomersAsync(tenantId, new PaginationFilterDto
-                {
-                    TenantId = tenantId,
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                }, ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _jobService.GetCustomersAsync(tid, new PaginationFilterDto
+                    {
+                        TenantId = tid,
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }, ct), ct);
             }
 
             case "search_maintenance_types":
             {
-                var res = await _maintenanceTypeService.GetAllAsync(tenantId, true, new PaginationFilterDto
-                {
-                    TenantId = tenantId,
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 25
-                }, ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _maintenanceTypeService.GetAllAsync(tid, true, new PaginationFilterDto
+                    {
+                        TenantId = tid,
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 25
+                    }, ct), ct);
             }
 
             case "search_jobs":
             {
                 var driverScope = permissions.IsDriverOnly ? permissions.UserId : (long?)null;
-                var res = await _jobService.GetAllAsync(tenantId, new JobFilterDto
-                {
-                    TenantId = tenantId,
-                    VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
-                    DriverId = driverScope,
-                    FromDate = fromDate?.ToDateTime(TimeOnly.MinValue),
-                    ToDate = toDate?.ToDateTime(TimeOnly.MinValue),
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                }, ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _jobService.GetAllAsync(tid, new JobFilterDto
+                    {
+                        TenantId = tid,
+                        VehicleId = AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
+                        DriverId = driverScope,
+                        FromDate = fromDate?.ToDateTime(TimeOnly.MinValue),
+                        ToDate = toDate?.ToDateTime(TimeOnly.MinValue),
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }, ct), ct);
             }
 
             case "get_job_details":
             {
                 var jobId = AiSecurityHelper.TryGetLong(arguments, "jobId") ?? 0;
                 if (jobId <= 0) return (false, "{\"error\":\"jobId is required.\"}");
-                var res = await _jobService.GetByIdAsync(tenantId, jobId, ct);
-                if (res.Success && res.Data != null && permissions.IsDriverOnly)
+                var targets = await ResolveTargetTenantsAsync(permissions, arguments, ct);
+                foreach (var (tid, _) in targets)
                 {
-                    var assigned = res.Data.VehicleLogs.Any(l => l.CrewAssignments.Any(c => c.UserId == permissions.UserId));
-                    if (!assigned)
-                        return (false, "{\"error\":\"You are only authorized to inspect jobs assigned to you.\"}");
+                    var res = await _jobService.GetByIdAsync(tid, jobId, ct);
+                    if (res.Success && res.Data != null)
+                    {
+                        if (permissions.IsDriverOnly)
+                        {
+                            var assigned = res.Data.VehicleLogs.Any(l => l.CrewAssignments.Any(c => c.UserId == permissions.UserId));
+                            if (!assigned)
+                                return (false, "{\"error\":\"You are only authorized to inspect jobs assigned to you.\"}");
+                        }
+                        return WrapServiceResult(res);
+                    }
                 }
-                return WrapServiceResult(res);
+                return (false, "{\"error\":\"Job not found.\"}");
             }
 
             case "search_job_payments":
             {
-                var res = await _paymentService.GetAllAsync(tenantId, new JobPaymentFilterDto
-                {
-                    TenantId = tenantId,
-                    JobId = AiSecurityHelper.TryGetLong(arguments, "jobId"),
-                    Search = query,
-                    PageNumber = 1,
-                    PageSize = 15
-                }, ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _paymentService.GetAllAsync(tid, new JobPaymentFilterDto
+                    {
+                        TenantId = tid,
+                        JobId = AiSecurityHelper.TryGetLong(arguments, "jobId"),
+                        Search = query,
+                        PageNumber = 1,
+                        PageSize = 15
+                    }, ct), ct);
             }
 
             case "get_unsettled_crew":
@@ -237,34 +303,42 @@ public class AiReadToolExecutor : IAiReadToolExecutor
                 var requestedUser = permissions.IsDriverOnly
                     ? permissions.UserId
                     : AiSecurityHelper.TryGetLong(arguments, "userId");
-                var res = await _tallyService.GetUnsettledCrewAsync(tenantId, requestedUser, ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedListReadAsync(permissions, arguments,
+                    tid => _tallyService.GetUnsettledCrewAsync(tid, requestedUser, ct), ct);
             }
 
             case "get_maintenance_records":
             {
-                var res = await _maintenanceService.GetAllAsync(
-                    tenantId,
-                    vehicleId: AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
-                    fromDate: fromDate,
-                    toDate: toDate,
-                    filter: new PaginationFilterDto
-                    {
-                        TenantId = tenantId,
-                        Search = query,
-                        PageNumber = 1,
-                        PageSize = 15
-                    },
-                    cancellationToken: ct);
-                return WrapServiceResult(res);
+                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    _maintenanceService.GetAllAsync(
+                        tid,
+                        vehicleId: AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
+                        fromDate: fromDate,
+                        toDate: toDate,
+                        filter: new PaginationFilterDto
+                        {
+                            TenantId = tid,
+                            Search = query,
+                            PageNumber = 1,
+                            PageSize = 15
+                        },
+                        cancellationToken: ct), ct);
             }
 
             case "get_reports_summary":
             {
                 var reportType = (AiSecurityHelper.TryGetString(arguments, "reportType") ?? "dashboard").ToLowerInvariant();
+                var reportTid = permissions.IsFullAccess && AiSecurityHelper.TryGetLong(arguments, "tenantId") is long explicitTid && explicitTid > 0
+                    ? explicitTid
+                    : permissions.TenantId;
+                if (reportTid <= 0)
+                {
+                    var targets = await ResolveTargetTenantsAsync(permissions, arguments, ct);
+                    reportTid = targets.FirstOrDefault().TenantId;
+                }
                 var filter = new ReportFilterDto
                 {
-                    TenantId = tenantId,
+                    TenantId = reportTid,
                     FromDate = fromDate,
                     ToDate = toDate,
                     PageNumber = 1,
@@ -273,10 +347,10 @@ public class AiReadToolExecutor : IAiReadToolExecutor
 
                 return reportType switch
                 {
-                    "financial" => WrapServiceResult(await _reportService.GetFinancialReportAsync(tenantId, filter, ct)),
-                    "vehicle_utilization" => WrapServiceResult(await _reportService.GetVehicleUtilizationReportAsync(tenantId, filter, ct)),
-                    "driver_payroll" => WrapServiceResult(await _reportService.GetDriverPayrollReportAsync(tenantId, filter, ct)),
-                    _ => WrapServiceResult(await _reportService.GetDashboardSummaryAsync(tenantId, ct))
+                    "financial" => WrapServiceResult(await _reportService.GetFinancialReportAsync(reportTid, filter, ct)),
+                    "vehicle_utilization" => WrapServiceResult(await _reportService.GetVehicleUtilizationReportAsync(reportTid, filter, ct)),
+                    "driver_payroll" => WrapServiceResult(await _reportService.GetDriverPayrollReportAsync(reportTid, filter, ct)),
+                    _ => WrapServiceResult(await _reportService.GetDashboardSummaryAsync(reportTid, ct))
                 };
             }
 

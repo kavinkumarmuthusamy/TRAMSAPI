@@ -21,6 +21,15 @@ internal static class AiSecurityHelper
             .TrimEnd('=');
     }
 
+    public static string GenerateTemporaryPassword()
+    {
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(12))
+            .Replace('+', 'A')
+            .Replace('/', '9')
+            .TrimEnd('=');
+        return $"Trams@{token}";
+    }
+
     public static bool FixedTimeHashEquals(string rawToken, string expectedSha256Hex)
     {
         if (string.IsNullOrWhiteSpace(rawToken) || string.IsNullOrWhiteSpace(expectedSha256Hex))

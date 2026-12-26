@@ -282,4 +282,325 @@ public partial class TramsAiSecurityAndWorkflowTests
         var hop0Req = harness.FakeEngine.CapturedChatRequests[^2];
         Assert.Contains(hop0Req.ApprovedFeedbackHints, h => h.CorrectedGuidance.StartsWith("[LOCAL_SKILL]"));
     }
+
+    [Fact]
+    public async Task DeveloperAllTenantsVsSingleTenant_And_RoleFilteredReadTools_EnforceRbacAndScope()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var viewActionId = await harness.Db.ActionMasters.IgnoreQueryFilters()
+            .Where(a => a.ActionName == "View").Select(a => a.ActionId).FirstAsync();
+        var settingsMenuId = menus.First(m => m.MenuKey == "settings").MenuId;
+        var orgMenuId = menus.First(m => m.MenuKey == "organizations").MenuId;
+
+        // Global roles (TenantId = 0): Developer, Owner, Client/Customer, Loader/Unloader
+        harness.Db.Roles.AddRange(
+            new Role { RoleId = 901, TenantId = 0, RoleName = "Developer", IsSystemRole = true, IsActive = true },
+            new Role { RoleId = 902, TenantId = 0, RoleName = "Owner", IsActive = true },
+            new Role { RoleId = 903, TenantId = 0, RoleName = "Client/Customer", IsActive = true },
+            new Role { RoleId = 904, TenantId = 0, RoleName = "Loader/Unloader", IsActive = true }
+        );
+
+        harness.Db.Users.AddRange(
+            new User { UserId = 999, TenantId = 100, Name = "Super Dev", Email = "dev@trams.test", PhoneNo = "9000000999", PasswordHash = "x", IsSystemUser = true, IsActive = true },
+            new User { UserId = 1101, TenantId = 100, Name = "Alpha Owner", Email = "owner@alpha.test", PhoneNo = "9111111101", PasswordHash = "x", IsActive = true },
+            new User { UserId = 1102, TenantId = 100, Name = "Alpha Loader", Email = "loader@alpha.test", PhoneNo = "9111111102", PasswordHash = "x", IsActive = true },
+            new User { UserId = 1103, TenantId = 100, Name = "Alpha Client", Email = "client@alpha.test", PhoneNo = "9111111103", PasswordHash = "x", IsActive = true },
+            new User { UserId = 2101, TenantId = 200, Name = "Omega Owner", Email = "owner@omega.test", PhoneNo = "9222222101", PasswordHash = "x", IsActive = true },
+            new User { UserId = 2102, TenantId = 200, Name = "Omega Loader", Email = "loader@omega.test", PhoneNo = "9222222102", PasswordHash = "x", IsActive = true }
+        );
+
+        harness.Db.UserRoleMappings.AddRange(
+            new UserRoleMapping { UserRoleId = 9991, TenantId = 100, UserId = 999, RoleId = 901, IsActive = true },
+            new UserRoleMapping { UserRoleId = 11011, TenantId = 100, UserId = 1101, RoleId = 902, IsActive = true },
+            new UserRoleMapping { UserRoleId = 11021, TenantId = 100, UserId = 1102, RoleId = 904, IsActive = true },
+            new UserRoleMapping { UserRoleId = 11031, TenantId = 100, UserId = 1103, RoleId = 903, IsActive = true },
+            new UserRoleMapping { UserRoleId = 21011, TenantId = 200, UserId = 2101, RoleId = 902, IsActive = true },
+            new UserRoleMapping { UserRoleId = 21021, TenantId = 200, UserId = 2102, RoleId = 904, IsActive = true }
+        );
+
+        // Grant Tenant 100 Owner Role ONLY Tenant 100 settings:View & organizations:View
+        harness.Db.AccessPermissionMappings.AddRange(
+            new AccessPermissionMapping { AccessPermissionId = 60001, TenantId = 100, RoleId = 902, MenuId = settingsMenuId, ActionId = viewActionId, IsActive = true },
+            new AccessPermissionMapping { AccessPermissionId = 60002, TenantId = 100, RoleId = 902, MenuId = orgMenuId, ActionId = viewActionId, IsActive = true }
+        );
+        await harness.Db.SaveChangesAsync();
+
+        var permChecker = harness.GetService<IAiPermissionChecker>();
+        var readExec = harness.GetService<IAiReadToolExecutor>();
+
+        // 1. Developer in All-Tenants Mode (TenantId = 0) gets ALL organizations, ALL roles/users, and ALL tenant vehicles
+        harness.CurrentUser.TenantId = 100;
+        harness.CurrentUser.UserId = 999;
+        harness.CurrentUser.IsSystemUser = true;
+        harness.CurrentUser.Roles = new[] { "Developer" };
+
+        var devAllPerms = await permChecker.GetLivePermissionsAsync(0, 999, true, new[] { "Developer" });
+        Assert.NotNull(devAllPerms);
+        Assert.True(devAllPerms!.IsAllTenantsScope);
+        Assert.Equal("All Organizations", devAllPerms.CompanyName);
+
+        var allOrgs = await readExec.ExecuteReadToolAsync(devAllPerms, "search_organizations", new());
+        Assert.True(allOrgs.Succeeded);
+        Assert.Contains("Alpha Transport", allOrgs.OutputJson);
+        Assert.Contains("Omega Logistics", allOrgs.OutputJson);
+
+        var allOwners = await readExec.ExecuteReadToolAsync(devAllPerms, "search_users", new() { ["roleName"] = "Owner" });
+        Assert.True(allOwners.Succeeded);
+        Assert.Contains("Alpha Owner", allOwners.OutputJson);
+        Assert.Contains("Omega Owner", allOwners.OutputJson);
+
+        var allLoaders = await readExec.ExecuteReadToolAsync(devAllPerms, "search_users", new() { ["roleName"] = "loading" });
+        Assert.True(allLoaders.Succeeded);
+        Assert.Contains("Alpha Loader", allLoaders.OutputJson);
+        Assert.Contains("Omega Loader", allLoaders.OutputJson);
+        Assert.DoesNotContain("Alpha Owner", allLoaders.OutputJson);
+
+        var allClients = await readExec.ExecuteReadToolAsync(devAllPerms, "search_users", new() { ["roleName"] = "Client" });
+        Assert.True(allClients.Succeeded);
+        Assert.Contains("Alpha Client", allClients.OutputJson);
+
+        var allVehicles = await readExec.ExecuteReadToolAsync(devAllPerms, "search_vehicles", new());
+        Assert.True(allVehicles.Succeeded);
+        Assert.Contains("TN561234", allVehicles.OutputJson);
+        Assert.Contains("KA019999", allVehicles.OutputJson);
+
+        // 2. Developer switched to Particular Tenant (TenantId = 200) sees ONLY Omega Logistics data
+        var devOmegaPerms = await permChecker.GetLivePermissionsAsync(200, 999, true, new[] { "Developer" });
+        Assert.NotNull(devOmegaPerms);
+        Assert.False(devOmegaPerms!.IsAllTenantsScope);
+        Assert.Equal("Omega Logistics", devOmegaPerms.CompanyName);
+
+        var omegaLoaders = await readExec.ExecuteReadToolAsync(devOmegaPerms, "search_users", new() { ["roleName"] = "Loader" });
+        Assert.True(omegaLoaders.Succeeded);
+        Assert.Contains("Omega Loader", omegaLoaders.OutputJson);
+        Assert.DoesNotContain("Alpha Loader", omegaLoaders.OutputJson);
+
+        var omegaVehicles = await readExec.ExecuteReadToolAsync(devOmegaPerms, "search_vehicles", new());
+        Assert.True(omegaVehicles.Succeeded);
+        Assert.Contains("KA019999", omegaVehicles.OutputJson);
+        Assert.DoesNotContain("TN561234", omegaVehicles.OutputJson);
+
+        // 3. Non-Developer (Alpha Owner in Tenant 100) is blocked from Tenant 0 / Tenant 200 and sees ONLY Alpha data
+        harness.CurrentUser.ActAs(100, 1101, "Alpha Owner", "Owner");
+        Assert.Null(await permChecker.GetLivePermissionsAsync(0, 1101, false, new[] { "Owner" }));
+        Assert.Null(await permChecker.GetLivePermissionsAsync(200, 1101, false, new[] { "Owner" }));
+
+        var alphaOwnerPerms = await permChecker.GetLivePermissionsAsync(100, 1101, false, new[] { "Owner" });
+        Assert.NotNull(alphaOwnerPerms);
+        Assert.False(alphaOwnerPerms!.IsFullAccess);
+
+        // Even if model passes tenantId=200 argument, non-Developer stays locked to Tenant 100
+        var alphaUsersOnly = await readExec.ExecuteReadToolAsync(alphaOwnerPerms, "search_users", new() { ["roleName"] = "Owner", ["tenantId"] = 200L });
+        Assert.True(alphaUsersOnly.Succeeded);
+        Assert.Contains("Alpha Owner", alphaUsersOnly.OutputJson);
+        Assert.DoesNotContain("Omega Owner", alphaUsersOnly.OutputJson);
+
+        var alphaOrgOnly = await readExec.ExecuteReadToolAsync(alphaOwnerPerms, "search_organizations", new());
+        Assert.True(alphaOrgOnly.Succeeded);
+        Assert.Contains("Alpha Transport", alphaOrgOnly.OutputJson);
+        Assert.DoesNotContain("Omega Logistics", alphaOrgOnly.OutputJson);
+
+        // 4. Restricted role (ExpenseViewer without settings:View / organizations:View) is denied those tools
+        harness.CurrentUser.ActAs(100, 1002, "Meena Viewer", "ExpenseViewer");
+        var viewerPerms = await permChecker.GetLivePermissionsAsync(100, 1002, false, new[] { "ExpenseViewer" });
+        Assert.NotNull(viewerPerms);
+        var deniedUsers = await readExec.ExecuteReadToolAsync(viewerPerms!, "search_users", new() { ["roleName"] = "Owner" });
+        Assert.False(deniedUsers.Succeeded);
+        Assert.Contains("Permission denied", deniedUsers.OutputJson);
+        var deniedBank = await readExec.ExecuteReadToolAsync(viewerPerms!, "search_bank_accounts", new());
+        Assert.False(deniedBank.Succeeded);
+    }
+
+    [Fact]
+    public async Task CreateRateCard_WithVehicleAndImplementCategory_PreviewConfirmSavesAndEnforcesRbac()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var actions = await harness.Db.ActionMasters.IgnoreQueryFilters().ToDictionaryAsync(a => a.ActionName, a => a.ActionId, StringComparer.OrdinalIgnoreCase);
+        var rateMenuId = menus.First(m => m.MenuKey == "rate_cards").MenuId;
+        harness.Db.AccessPermissionMappings.AddRange(
+            new AccessPermissionMapping { AccessPermissionId = 95001, TenantId = 100, RoleId = 101, MenuId = rateMenuId, ActionId = actions["View"], IsActive = true },
+            new AccessPermissionMapping { AccessPermissionId = 95002, TenantId = 100, RoleId = 101, MenuId = rateMenuId, ActionId = actions["Create"], IsActive = true }
+        );
+        harness.Db.Vehicles.Add(new Vehicle
+        {
+            VehicleId = 1002, TenantId = 100, VehicleTypeId = 1001, VehicleBrandId = 1001, FuelTypeId = 1001,
+            VehicleNumber = "TN36AB8461", ModelName = "Swaraj Nova", IsImplement = true, CurrentKilometers = 1254, CreatedBy = 1001
+        });
+        harness.Db.ImplementationMasters.Add(new ImplementationMaster
+        {
+            ImplementationMasterId = 1001, TenantId = 100, VehicleTypeId = 1001, ImplementationName = "kalappai", IsActive = true, CreatedBy = 1001
+        });
+        await harness.Db.SaveChangesAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var permChecker = harness.GetService<IAiPermissionChecker>();
+        var previewSvc = harness.GetService<IAiWritePreviewService>();
+        var confirmSvc = harness.GetService<IAiWriteConfirmationService>();
+        var aiRepo = harness.GetService<IAiRepository>();
+        var conv = await aiRepo.CreateConversationAsync(new AiConversation
+        {
+            TenantId = 100, UserId = 1001, Title = "Rate Card Test", Language = "en", ProviderKey = "local-inbuilt", ModelName = "trams-inbuilt-nlp"
+        });
+
+        var adminPerms = await permChecker.GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+        Assert.NotNull(adminPerms);
+
+        // 1. Missing inputs triggers 5-item clarification including Implement / Implement Category
+        var missingOutcome = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_rate_card", new());
+        Assert.False(missingOutcome.Succeeded);
+        Assert.True(missingOutcome.NeedsClarification);
+        Assert.Contains("Implement / Implement Category", missingOutcome.ErrorMessage);
+
+        // 2. Complete input with Swaraj Nova TN36AB8461 + kalappai Implement Category + Hours @ 1000
+        var previewOutcome = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_rate_card", new()
+        {
+            ["vehicleNumber"] = "TN36AB8461",
+            ["vehicleTypeName"] = "Tractor",
+            ["implementCategory"] = "kalappai",
+            ["unitType"] = "Hours",
+            ["ratePerUnit"] = 1000m
+        });
+        Assert.True(previewOutcome.Succeeded);
+        Assert.NotNull(previewOutcome.Proposal);
+        Assert.Contains(previewOutcome.Proposal!.Changes, c => c.Field == "Vehicle" && c.After!.Contains("TN36AB8461"));
+        Assert.Contains(previewOutcome.Proposal.Changes, c => c.Field == "Implement Category" && c.After == "kalappai");
+        Assert.Contains(previewOutcome.Proposal.Changes, c => c.Field == "Rate per Unit" && c.After!.Contains("1,000.00"));
+
+        // 3. Explicit Confirmation saves RateCard + RateCardItem in PostgreSQL/EF DB
+        var confirmRes = await confirmSvc.ConfirmAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            previewOutcome.Proposal.ProposalId, previewOutcome.Proposal.ConfirmationToken!);
+        Assert.True(confirmRes.Success, confirmRes.Message);
+
+        var saved = await harness.Db.RateCards.Include(r => r.Items)
+            .FirstOrDefaultAsync(r => r.TenantId == 100 && r.VehicleId == 1002 && r.ImplementMasterId == 1001);
+        Assert.NotNull(saved);
+        Assert.Null(saved!.CustomerId);
+        Assert.Single(saved.Items);
+        Assert.Equal(UnitsType.Hours, saved.Items.First().UnitType);
+        Assert.Equal(1000m, saved.Items.First().UnitRate);
+
+        // 4. Restricted role without rate_cards:Create is blocked
+        harness.CurrentUser.ActAs(100, 1002, "Meena Viewer", "ExpenseViewer");
+        var viewerPerms = await permChecker.GetLivePermissionsAsync(100, 1002, false, new[] { "ExpenseViewer" });
+        var denied = await previewSvc.PrepareWriteProposalAsync(viewerPerms!, conv.ConversationId, "create_rate_card", new()
+        {
+            ["vehicleNumber"] = "TN36AB8461",
+            ["unitType"] = "Hours",
+            ["ratePerUnit"] = 1000m
+        });
+        Assert.True(denied.IsPermissionDenied);
+    }
+
+    [Fact]
+    public async Task CreateUser_ClientDriverLoader_AndSalaryConfig_EnforceRbacAndConfirmSaves()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var actions = await harness.Db.ActionMasters.IgnoreQueryFilters().ToDictionaryAsync(a => a.ActionName, a => a.ActionId, StringComparer.OrdinalIgnoreCase);
+        long permId = 96000;
+        foreach (var menuKey in new[] { "settings", "roles", "drivers", "salary_configs", "financials", "job_payments", "jobs" })
+        {
+            var menuId = menus.First(m => m.MenuKey == menuKey).MenuId;
+            foreach (var actionName in new[] { "View", "Create" })
+            {
+                harness.Db.AccessPermissionMappings.Add(new AccessPermissionMapping
+                {
+                    AccessPermissionId = permId++, TenantId = 100, RoleId = 101, MenuId = menuId, ActionId = actions[actionName], IsActive = true
+                });
+            }
+        }
+        await harness.Db.SaveChangesAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var permChecker = harness.GetService<IAiPermissionChecker>();
+        var previewSvc = harness.GetService<IAiWritePreviewService>();
+        var confirmSvc = harness.GetService<IAiWriteConfirmationService>();
+        var aiRepo = harness.GetService<IAiRepository>();
+        var conv = await aiRepo.CreateConversationAsync(new AiConversation
+        {
+            TenantId = 100, UserId = 1001, Title = "User & Salary Test", Language = "en", ProviderKey = "local-inbuilt", ModelName = "trams-inbuilt-nlp"
+        });
+        var adminPerms = await permChecker.GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+        Assert.NotNull(adminPerms);
+
+        // 1. Add Client/Customer
+        var clientPrev = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_user", new()
+        {
+            ["name"] = "Anand Farm",
+            ["roleName"] = "Client",
+            ["phoneNo"] = "9876543210"
+        });
+        Assert.True(clientPrev.Succeeded, clientPrev.ErrorMessage);
+        var clientConfirm = await confirmSvc.ConfirmAsync(100, 1001, false, new[] { "FleetAdmin" }, clientPrev.Proposal!.ProposalId, clientPrev.Proposal.ConfirmationToken!);
+        Assert.True(clientConfirm.Success, clientConfirm.Message);
+        var clientUser = await harness.Db.Users.FirstOrDefaultAsync(u => u.TenantId == 100 && u.PhoneNo == "9876543210");
+        Assert.NotNull(clientUser);
+
+        // 2. Add Driver (creates User + DriverOperatorDetail)
+        var drvPrev = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_user", new()
+        {
+            ["name"] = "Ravi Driver",
+            ["roleName"] = "Driver",
+            ["phoneNo"] = "9876500001",
+            ["licenseNo"] = "TN36DL12345"
+        });
+        Assert.True(drvPrev.Succeeded, drvPrev.ErrorMessage);
+        Assert.Contains(drvPrev.Proposal!.Changes, c => c.Field == "Driver Profile");
+        var drvConfirm = await confirmSvc.ConfirmAsync(100, 1001, false, new[] { "FleetAdmin" }, drvPrev.Proposal.ProposalId, drvPrev.Proposal.ConfirmationToken!);
+        Assert.True(drvConfirm.Success, drvConfirm.Message);
+        var drvUser = await harness.Db.Users.FirstOrDefaultAsync(u => u.TenantId == 100 && u.PhoneNo == "9876500001");
+        Assert.NotNull(drvUser);
+        Assert.True(await harness.Db.DriverOperatorDetails.AnyAsync(d => d.TenantId == 100 && d.UserId == drvUser!.UserId && d.LicenseNo == "TN36DL12345"));
+
+        // 3. Add Loader/Unloader ("load and unload")
+        var loaderPrev = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_user", new()
+        {
+            ["name"] = "Mani Loader",
+            ["roleName"] = "load and unload",
+            ["phoneNo"] = "9876511111"
+        });
+        Assert.True(loaderPrev.Succeeded, loaderPrev.ErrorMessage);
+        Assert.Contains(loaderPrev.Proposal!.Changes, c => c.Field == "Assigned Role" && c.After == "Loader/Unloader");
+        var loaderConfirm = await confirmSvc.ConfirmAsync(100, 1001, false, new[] { "FleetAdmin" }, loaderPrev.Proposal.ProposalId, loaderPrev.Proposal.ConfirmationToken!);
+        Assert.True(loaderConfirm.Success, loaderConfirm.Message);
+        var loaderUser = await harness.Db.Users.FirstOrDefaultAsync(u => u.TenantId == 100 && u.PhoneNo == "9876511111");
+        Assert.NotNull(loaderUser);
+
+        // 4. Add Salary Config for Loader
+        var salPrev = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_salary_config", new()
+        {
+            ["crewName"] = "Mani Loader",
+            ["roleName"] = "Loader/Unloader",
+            ["salaryBasis"] = "Daily_Wage",
+            ["salaryAmount"] = 750m,
+            ["defaultBata"] = 150m
+        });
+        Assert.True(salPrev.Succeeded, salPrev.ErrorMessage);
+        var salConfirm = await confirmSvc.ConfirmAsync(100, 1001, false, new[] { "FleetAdmin" }, salPrev.Proposal!.ProposalId, salPrev.Proposal.ConfirmationToken!);
+        Assert.True(salConfirm.Success, salConfirm.Message);
+        Assert.True(await harness.Db.SalaryConfigs.AnyAsync(s => s.TenantId == 100 && s.UserId == loaderUser!.UserId && s.SalaryAmount == 750m && s.DefaultBata == 150m));
+
+        // 5. Security: Non-Developer cannot assign Developer role; Viewer cannot create users or salary configs
+        var devBlock = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_user", new()
+        {
+            ["name"] = "Evil User",
+            ["roleName"] = "Developer",
+            ["phoneNo"] = "9876599999"
+        });
+        Assert.False(devBlock.Succeeded);
+
+        harness.CurrentUser.ActAs(100, 1002, "Meena Viewer", "ExpenseViewer");
+        var viewerPerms = await permChecker.GetLivePermissionsAsync(100, 1002, false, new[] { "ExpenseViewer" });
+        Assert.True((await previewSvc.PrepareWriteProposalAsync(viewerPerms!, conv.ConversationId, "create_user", new() { ["name"] = "X", ["roleName"] = "Client", ["phoneNo"] = "9876500002" })).IsPermissionDenied);
+        Assert.True((await previewSvc.PrepareWriteProposalAsync(viewerPerms!, conv.ConversationId, "create_salary_config", new() { ["roleName"] = "Driver", ["salaryBasis"] = "Daily_Wage", ["salaryAmount"] = 500m })).IsPermissionDenied);
+    }
 }

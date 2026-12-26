@@ -3,7 +3,7 @@ using TRAMSAPI.Application.Interfaces;
 
 namespace TRAMSAPI.Application.Services;
 
-public class AiToolRegistry : IAiToolRegistry
+public partial class AiToolRegistry : IAiToolRegistry
 {
     private static Dictionary<string, object> Schema(Dictionary<string, object> properties, params string[] required)
     {
@@ -61,9 +61,13 @@ public class AiToolRegistry : IAiToolRegistry
             Schema(new() { ["vehicleId"] = Prop("integer", "Vehicle ID") }, "vehicleId")),
 
         new("search_implements",
-            "Search implement assets by code, name, or type.",
+            "Search implement assets (or pass kind='masters' for implementation masters).",
             false, false, "implements", "View",
-            Schema(new() { ["query"] = Prop("string", "Optional implement search") })),
+            Schema(new()
+            {
+                ["query"] = Prop("string", "Optional implement search"),
+                ["kind"] = Prop("string", "Optional: 'assets' (default) or 'masters'")
+            })),
 
         new("search_drivers",
             "Search driver profiles, licenses, and expiry dates.",
@@ -264,10 +268,13 @@ public class AiToolRegistry : IAiToolRegistry
             }, "jobStatus"))
     };
 
-    private static readonly Dictionary<string, AiToolDescriptor> ByName =
-        Registry.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+    private static readonly IReadOnlyList<AiToolDescriptor> AllToolDescriptors =
+        Registry.Concat(BuildExtendedReadTools()).ToList();
 
-    public IReadOnlyList<AiToolDescriptor> AllTools => Registry;
+    private static readonly Dictionary<string, AiToolDescriptor> ByName =
+        AllToolDescriptors.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyList<AiToolDescriptor> AllTools => AllToolDescriptors;
 
     public AiToolDescriptor? FindTool(string toolName) =>
         string.IsNullOrWhiteSpace(toolName) ? null : ByName.GetValueOrDefault(toolName.Trim());
@@ -279,7 +286,7 @@ public class AiToolRegistry : IAiToolRegistry
         var allowed = new List<AiEngineToolDefinitionDto>();
         deniedCapabilities = new List<string>();
 
-        foreach (var tool in Registry)
+        foreach (var tool in AllToolDescriptors)
         {
             if (permissions.HasPermission(tool.MenuKey, tool.RequiredAction))
             {

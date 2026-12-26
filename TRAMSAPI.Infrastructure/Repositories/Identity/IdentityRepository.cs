@@ -87,6 +87,16 @@ public partial class IdentityRepository : IIdentityRepository
         if (filter.RoleId.HasValue)
             baseQuery = baseQuery.Where(u => u.UserRoleMappings.Any(m => m.IsActive && m.RoleId == filter.RoleId.Value));
 
+        if (!string.IsNullOrWhiteSpace(filter.RoleName))
+        {
+            var rn = filter.RoleName.Trim().ToLowerInvariant();
+            baseQuery = baseQuery.Where(u => u.UserRoleMappings.Any(m =>
+                m.IsActive &&
+                m.Role != null &&
+                m.Role.IsActive &&
+                m.Role.RoleName.ToLower().Contains(rn)));
+        }
+
         if (filter.NormalizedSearch is { } s)
         {
             baseQuery = baseQuery.Where(u =>

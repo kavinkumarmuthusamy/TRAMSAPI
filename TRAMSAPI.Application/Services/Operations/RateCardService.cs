@@ -193,11 +193,11 @@ public class RateCardService : BaseService, IRateCardService
         if (!vehicleTypeId.HasValue && !vehicleId.HasValue && !implementMasterId.HasValue && !implementAssetId.HasValue)
             return ServiceResult<RateCardDto>.BadRequest("Select a Vehicle Type, Vehicle, Implement Master, or Implement Asset.");
 
-        if (vehicleId.HasValue && implementAssetId.HasValue)
-            return ServiceResult<RateCardDto>.BadRequest("A Rate Card cannot target both a Vehicle and an Implement Asset.");
+        if (vehicleTypeId.HasValue && vehicleId.HasValue)
+            return ServiceResult<RateCardDto>.BadRequest("Specify either a Vehicle Type or a specific Vehicle, not both.");
 
-        if (implementMasterId.HasValue && (vehicleTypeId.HasValue || vehicleId.HasValue || implementAssetId.HasValue))
-            return ServiceResult<RateCardDto>.BadRequest("A Rate Card targeting an Implement Master cannot also target a Vehicle Type, Vehicle, or Implement Asset.");
+        if (implementMasterId.HasValue && implementAssetId.HasValue)
+            return ServiceResult<RateCardDto>.BadRequest("Specify either an Implement Category/Master or a specific Implement Asset, not both.");
 
         if (items == null || items.Count == 0)
             return ServiceResult<RateCardDto>.BadRequest("Add at least one unit rate line item.");

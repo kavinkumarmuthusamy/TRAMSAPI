@@ -19,7 +19,17 @@ public partial class AiWritePreviewService
         var settlementStr = AiSecurityHelper.TryGetString(args, "settlementStatus") ?? "Partially_Paid";
 
         if (collected <= 0 && (discount ?? 0) <= 0)
-            return new AiWritePreviewOutcome(false, false, false, "Collected amount or discount must be greater than zero.", null, new());
+            return new AiWritePreviewOutcome(
+                false,
+                false,
+                true,
+                "To record a job payment in TRAMS, please provide:\n\n" +
+                "1. **Job Key or Customer Name** (e.g., JOB-0005 or Murugan)\n" +
+                "2. **Collected Amount (INR)** *(e.g., 5000)*\n" +
+                "3. **Payment Method** *(Cash, UPI, Bank Transfer, Card, Cheque)*\n" +
+                "4. **Settlement Status** *(Partially_Paid or Fully_Paid; optional discount)*",
+                null,
+                new());
 
         var searchTerm = !string.IsNullOrWhiteSpace(jobKey) ? jobKey : customerName;
         if (!jobId.HasValue && !string.IsNullOrWhiteSpace(searchTerm))
@@ -78,7 +88,17 @@ public partial class AiWritePreviewService
         var txStr = AiSecurityHelper.TryGetString(args, "transactionType") ?? "Salary";
 
         if (amount <= 0)
-            return new AiWritePreviewOutcome(false, false, false, "A positive payout amount is required.", null, new());
+            return new AiWritePreviewOutcome(
+                false,
+                false,
+                true,
+                "To record a crew salary / wage payout, please provide:\n\n" +
+                "1. **Driver / Loader / Staff Name** (e.g., Ravi or Mani)\n" +
+                "2. **Transaction Type** *(Salary, Bonus, Withdrawal, or Fine)*\n" +
+                "3. **Amount (INR)** *(e.g., 1500)*\n" +
+                "4. **Incentive / Bata (INR)** *(optional, e.g., 200)*",
+                null,
+                new());
 
         var resolvedCrewName = crewNameArg;
         if (userId <= 0 && !string.IsNullOrWhiteSpace(crewNameArg))

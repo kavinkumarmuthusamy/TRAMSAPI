@@ -89,18 +89,18 @@ internal static class RateCardTargetValidation
                 });
         }
 
-        if (vehicleId.HasValue && implementAssetId.HasValue)
+        if (vehicleTypeId.HasValue && vehicleId.HasValue)
         {
             yield return new ValidationResult(
-                "A Rate Card cannot target both a specific Vehicle and an Implement Asset simultaneously.",
-                new[] { nameof(CreateRateCardRequest.VehicleId), nameof(CreateRateCardRequest.ImplementAssetId) });
+                "Specify either a Vehicle Type or a specific Vehicle, not both.",
+                new[] { nameof(CreateRateCardRequest.VehicleTypeId), nameof(CreateRateCardRequest.VehicleId) });
         }
 
-        if (implementMasterId.HasValue && (vehicleTypeId.HasValue || vehicleId.HasValue || implementAssetId.HasValue))
+        if (implementMasterId.HasValue && implementAssetId.HasValue)
         {
             yield return new ValidationResult(
-                "A Rate Card targeting an Implement Master cannot also target a Vehicle Type, Vehicle, or Implement Asset.",
-                new[] { nameof(CreateRateCardRequest.ImplementMasterId) });
+                "Specify either an Implement Category/Master or a specific Implement Asset, not both.",
+                new[] { nameof(CreateRateCardRequest.ImplementMasterId), nameof(CreateRateCardRequest.ImplementAssetId) });
         }
 
         if (vehicleTypeId is <= 0)

@@ -33,6 +33,46 @@ public class AiController : ApiControllerBase
         _keepAliveMonitor = keepAliveMonitor;
     }
 
+    private bool TryResolveAiTenantContext(long? requestedTenantId, out long tenantId, out long userId, out IActionResult? error)
+    {
+        tenantId = 0;
+        userId = 0;
+        error = null;
+
+        if (!CurrentUser.TenantId.HasValue || CurrentUser.TenantId.Value <= 0)
+        {
+            error = Unauthorized(Application.DTOs.Common.ApiResponse.Fail(
+                "Tenant context is missing from authentication token.",
+                StatusCodes.Status401Unauthorized,
+                traceId: HttpContext.TraceIdentifier));
+            return false;
+        }
+
+        if (!TryResolveUserId(out userId, out error))
+            return false;
+
+        var tokenTenantId = CurrentUser.TenantId.Value;
+        var effectiveRequested = requestedTenantId ?? CurrentUser.RequestedHeaderTenantId;
+
+        if (effectiveRequested.HasValue)
+        {
+            if (IsDeveloper && effectiveRequested.Value >= 0)
+            {
+                tenantId = effectiveRequested.Value;
+                return true;
+            }
+
+            if (effectiveRequested.Value != tokenTenantId)
+            {
+                error = FailResponse(StatusCodes.Status403Forbidden, "You are not authorized to access another tenant's resources.");
+                return false;
+            }
+        }
+
+        tenantId = tokenTenantId;
+        return true;
+    }
+
     [HttpGet("health-status")]
     public IActionResult GetAiEngineHealthStatus()
     {
@@ -69,7 +109,7 @@ public class AiController : ApiControllerBase
     [HttpGet("conversations")]
     public async Task<IActionResult> ListConversations([FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _chatService.ListConversationsAsync(resolvedTenantId, userId, ct);
@@ -79,7 +119,7 @@ public class AiController : ApiControllerBase
     [HttpGet("conversations/{conversationId:long}/messages")]
     public async Task<IActionResult> GetMessages(long conversationId, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _chatService.GetMessagesAsync(resolvedTenantId, userId, conversationId, ct);
@@ -89,7 +129,7 @@ public class AiController : ApiControllerBase
     [HttpDelete("conversations/{conversationId:long}")]
     public async Task<IActionResult> DeleteConversation(long conversationId, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _chatService.DeleteConversationAsync(resolvedTenantId, userId, conversationId, ct);
@@ -100,7 +140,7 @@ public class AiController : ApiControllerBase
     [EnableRateLimiting("AiLimiter")]
     public async Task<IActionResult> Chat([FromBody] AiChatRequestDto request, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _chatService.ChatAsync(
@@ -121,7 +161,7 @@ public class AiController : ApiControllerBase
         [FromQuery] long? tenantId,
         CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _confirmService.ConfirmAsync(
@@ -138,7 +178,7 @@ public class AiController : ApiControllerBase
     [HttpPost("actions/{proposalId:long}/cancel")]
     public async Task<IActionResult> CancelAction(long proposalId, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _confirmService.CancelAsync(resolvedTenantId, userId, proposalId, ct);
@@ -159,7 +199,7 @@ public class AiController : ApiControllerBase
         [FromQuery] long? tenantId = null,
         CancellationToken ct = default)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         await using var uploads = new OpenedUploadScope();
@@ -189,7 +229,7 @@ public class AiController : ApiControllerBase
         [FromQuery] long? tenantId,
         CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _meterService.PrepareSavePreviewAsync(
@@ -205,7 +245,7 @@ public class AiController : ApiControllerBase
     [HttpPost("feedback")]
     public async Task<IActionResult> SubmitFeedback([FromBody] AiFeedbackCreateDto request, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _feedbackUsageService.SubmitFeedbackAsync(
@@ -221,7 +261,7 @@ public class AiController : ApiControllerBase
     [HttpPost("training-examples")]
     public async Task<IActionResult> AddTrainingExample([FromBody] AiTrainingExampleCreateDto request, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _feedbackUsageService.CreateTrainingExampleAsync(
@@ -237,7 +277,7 @@ public class AiController : ApiControllerBase
     [HttpPatch("feedback/{feedbackId:long}/review")]
     public async Task<IActionResult> ReviewFeedback(long feedbackId, [FromQuery] bool approve, [FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var result = await _feedbackUsageService.ReviewFeedbackAsync(
@@ -254,7 +294,7 @@ public class AiController : ApiControllerBase
     [HttpGet("feedback")]
     public async Task<IActionResult> ListFeedback([FromQuery] long? tenantId, CancellationToken ct)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var perms = await _permissionChecker.GetLivePermissionsAsync(resolvedTenantId, userId, CurrentUser.IsSystemUser, CurrentUser.Roles, ct);
@@ -268,7 +308,7 @@ public class AiController : ApiControllerBase
     [HttpGet("usage")]
     public async Task<IActionResult> GetUsage([FromQuery] int days = 30, [FromQuery] long? tenantId = null, CancellationToken ct = default)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var perms = await _permissionChecker.GetLivePermissionsAsync(resolvedTenantId, userId, CurrentUser.IsSystemUser, CurrentUser.Roles, ct);
@@ -282,7 +322,7 @@ public class AiController : ApiControllerBase
     [HttpGet("audits")]
     public async Task<IActionResult> GetAudits([FromQuery] long? tenantId = null, CancellationToken ct = default)
     {
-        if (!TryResolveTenantAndUser(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
         var perms = await _permissionChecker.GetLivePermissionsAsync(resolvedTenantId, userId, CurrentUser.IsSystemUser, CurrentUser.Roles, ct);

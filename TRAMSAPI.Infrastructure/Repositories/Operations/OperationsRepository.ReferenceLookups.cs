@@ -70,8 +70,12 @@ public partial class OperationsRepository
             .Where(r => r.TenantId == tenantId &&
                         r.IsActive &&
                         (!customerId.HasValue ? r.CustomerId == null : (!r.CustomerId.HasValue || r.CustomerId == customerId.Value)) &&
-                        ((implementAssetId.HasValue && r.ImplementAssetId == implementAssetId.Value) ||
-                         (implementMasterId.HasValue && r.ImplementMasterId == implementMasterId.Value && r.ImplementAssetId == null) ||
+                        ((implementAssetId.HasValue && r.ImplementAssetId == implementAssetId.Value &&
+                          (!r.VehicleId.HasValue || r.VehicleId == vehicleId) &&
+                          (!r.VehicleTypeId.HasValue || r.VehicleTypeId == vehicleTypeId)) ||
+                         (implementMasterId.HasValue && r.ImplementMasterId == implementMasterId.Value && r.ImplementAssetId == null &&
+                          (!r.VehicleId.HasValue || r.VehicleId == vehicleId) &&
+                          (!r.VehicleTypeId.HasValue || r.VehicleTypeId == vehicleTypeId)) ||
                          (r.VehicleId == vehicleId && r.ImplementAssetId == null && r.ImplementMasterId == null) ||
                          (r.VehicleTypeId == vehicleTypeId && r.VehicleId == null && r.ImplementAssetId == null && r.ImplementMasterId == null)))
             .ToListAsync(ct);
@@ -86,6 +90,7 @@ public partial class OperationsRepository
             {
                 return implementAssetCards
                     .OrderByDescending(r => customerId.HasValue && r.CustomerId == customerId.Value ? 1 : 0)
+                    .ThenByDescending(r => r.VehicleId == vehicleId ? 2 : (r.VehicleTypeId == vehicleTypeId ? 1 : 0))
                     .ThenByDescending(r => r.CreatedAt)
                     .ToList();
             }
@@ -100,6 +105,7 @@ public partial class OperationsRepository
                 {
                     return implementMasterCards
                         .OrderByDescending(r => customerId.HasValue && r.CustomerId == customerId.Value ? 1 : 0)
+                        .ThenByDescending(r => r.VehicleId == vehicleId ? 2 : (r.VehicleTypeId == vehicleTypeId ? 1 : 0))
                         .ThenByDescending(r => r.CreatedAt)
                         .ToList();
                 }

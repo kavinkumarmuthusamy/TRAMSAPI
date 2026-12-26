@@ -25,7 +25,18 @@ public partial class AiWritePreviewService
         var description = AiSecurityHelper.TryGetString(args, "description");
 
         if (string.IsNullOrWhiteSpace(title) || amount == null || amount <= 0)
-            return new AiWritePreviewOutcome(false, false, false, "Creating an expense requires a valid title and amount > 0.", null, new());
+            return new AiWritePreviewOutcome(
+                false,
+                false,
+                true,
+                "To add an expense in TRAMS, please share:\n\n" +
+                "1. **Title** (e.g., Diesel Fill, Toll Fee, Tyre Repair)\n" +
+                "2. **Category** *(Fuel, Maintenance, Toll, Food, Office, Other)*\n" +
+                "3. **Amount (INR)** *(e.g., 2500)*\n" +
+                "4. **Vehicle Number** *(optional — or leave as General)*\n" +
+                "5. **Payment Mode & Date** *(Cash, UPI, Bank Transfer, Card; defaults to today)*",
+                null,
+                new());
 
         var cats = await _expenseCategoryService.GetAllAsync(new ExpenseCategoryFilterDto { TenantId = permissions.TenantId, IsActive = true, PageSize = 50 });
         var catItems = cats.Data?.Items ?? Array.Empty<ExpenseCategoryDto>();

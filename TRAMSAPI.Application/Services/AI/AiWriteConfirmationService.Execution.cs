@@ -269,8 +269,39 @@ public partial class AiWriteConfirmationService
                 return new(r.Success, r.ErrorType, r.Message, r.Data?.JobId, r.Data, r.Errors);
             }
 
+            case "create_rate_card":
+            {
+                var unitInt = (int)(AiSecurityHelper.TryGetLong(args, "UnitType") ?? (long)UnitsType.Hours);
+                var chargeInt = (int)(AiSecurityHelper.TryGetLong(args, "ChargeType") ?? (long)ChargeType.Base_Vehicle_Charge);
+                var r = await _rateCardService.CreateAsync(perms.TenantId, perms.UserId, new CreateRateCardRequest
+                {
+                    TenantId = perms.TenantId,
+                    RateCardName = AiSecurityHelper.TryGetString(args, "RateCardName") ?? "Rate Card",
+                    VehicleTypeId = AiSecurityHelper.TryGetLong(args, "VehicleTypeId"),
+                    VehicleId = AiSecurityHelper.TryGetLong(args, "VehicleId"),
+                    ImplementMasterId = AiSecurityHelper.TryGetLong(args, "ImplementMasterId"),
+                    ImplementAssetId = AiSecurityHelper.TryGetLong(args, "ImplementAssetId"),
+                    CustomerId = AiSecurityHelper.TryGetLong(args, "CustomerId"),
+                    WaitingChargePerHour = AiSecurityHelper.TryGetDecimal(args, "WaitingChargePerHour"),
+                    IsActive = true,
+                    Description = AiSecurityHelper.TryGetString(args, "Description"),
+                    Items = new List<UpsertRateCardItemRequest>
+                    {
+                        new()
+                        {
+                            ChargeType = Enum.IsDefined(typeof(ChargeType), chargeInt) ? (ChargeType)chargeInt : ChargeType.Base_Vehicle_Charge,
+                            UnitType = Enum.IsDefined(typeof(UnitsType), unitInt) ? (UnitsType)unitInt : UnitsType.Hours,
+                            UnitRate = AiSecurityHelper.TryGetDecimal(args, "RatePerUnit") ?? 0m,
+                            MinUnits = AiSecurityHelper.TryGetDecimal(args, "MinUnits") ?? 0m,
+                            IsMandatory = true
+                        }
+                    }
+                }, ct);
+                return new(r.Success, r.ErrorType, r.Message, r.Data?.RateCardId, r.Data, r.Errors);
+            }
+
             default:
-                return new(false, ServiceErrorType.Validation, $"Unsupported tool '{toolName}'.", null, null, null);
+                return await ExecuteExtendedToolThroughServicesAsync(perms, toolName, args, ct);
         }
     }
 }

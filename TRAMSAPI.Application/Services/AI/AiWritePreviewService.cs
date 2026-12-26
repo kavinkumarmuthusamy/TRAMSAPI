@@ -23,6 +23,13 @@ public partial class AiWritePreviewService : IAiWritePreviewService
     private readonly IJobService _jobService;
     private readonly IJobPaymentService _paymentService;
     private readonly IAmountTallyService _tallyService;
+    private readonly IVehicleTypeService _vehicleTypeService;
+    private readonly IImplementationMasterService _implementMasterService;
+    private readonly IImplementAssetService _implementAssetService;
+    private readonly IRoleService _roleService;
+    private readonly IUserService _userService;
+    private readonly IDriverService _driverService;
+    private readonly ISalaryConfigService _salaryConfigService;
     private readonly int _expiryMinutes;
 
     public AiWritePreviewService(
@@ -35,6 +42,13 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         IJobService jobService,
         IJobPaymentService paymentService,
         IAmountTallyService tallyService,
+        IVehicleTypeService vehicleTypeService,
+        IImplementationMasterService implementMasterService,
+        IImplementAssetService implementAssetService,
+        IRoleService roleService,
+        IUserService userService,
+        IDriverService driverService,
+        ISalaryConfigService salaryConfigService,
         IConfiguration configuration)
     {
         _aiRepo = aiRepo;
@@ -46,6 +60,13 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         _jobService = jobService;
         _paymentService = paymentService;
         _tallyService = tallyService;
+        _vehicleTypeService = vehicleTypeService;
+        _implementMasterService = implementMasterService;
+        _implementAssetService = implementAssetService;
+        _roleService = roleService;
+        _userService = userService;
+        _driverService = driverService;
+        _salaryConfigService = salaryConfigService;
         _expiryMinutes = int.TryParse(configuration["AiSettings:ProposalExpiryMinutes"], out var m) && m > 0 ? m : 10;
     }
 
@@ -98,6 +119,9 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "record_job_payment" => await PrepareRecordJobPaymentAsync(permissions, conversationId, tool, arguments, ct),
             "settle_crew_payout" => await PrepareCrewPayoutAsync(permissions, conversationId, tool, arguments, ct),
             "update_job_status" => await PrepareUpdateJobStatusAsync(permissions, conversationId, tool, arguments, ct),
+            "create_rate_card" => await PrepareCreateRateCardAsync(permissions, conversationId, tool, arguments, ct),
+            "create_user" => await PrepareCreateUserAsync(permissions, conversationId, tool, arguments, ct),
+            "create_salary_config" => await PrepareCreateSalaryConfigAsync(permissions, conversationId, tool, arguments, ct),
             _ => new AiWritePreviewOutcome(false, false, false, $"No preview handler for '{toolName}'.", null, new())
         };
     }
