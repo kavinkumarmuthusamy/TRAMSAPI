@@ -94,6 +94,7 @@ public interface IAiRepository
     Task<string?> ComputeTargetEntityVersionAsync(long tenantId, string targetEntityType, long? targetEntityId, CancellationToken ct = default);
 
     Task AddUsageLogAsync(AiUsageLog entity, CancellationToken ct = default);
+    Task UpdateProposalPreviewMetadataAsync(long proposalId, string previewJson, CancellationToken ct = default);
     Task<AiUsageReportDto> GetUsageReportAsync(long tenantId, int days = 30, CancellationToken ct = default);
 
     Task<AiAuditLog> AddAuditLogAsync(AiAuditLog entity, CancellationToken ct = default);
@@ -110,6 +111,12 @@ public interface IAiRepository
     Task<IReadOnlyList<AiEngineFeedbackHintDto>> GetApprovedFeedbackHintsAsync(long tenantId, int take = 10, CancellationToken ct = default);
 
     Task<int> PurgeExpiredAiDataAsync(DateTime nowUtc, int retentionDays, CancellationToken ct = default);
+
+    Task<AiUnifiedReportResult> QueryUnifiedReportAsync(
+        IReadOnlyList<(long TenantId, string BusinessName)> targets,
+        AiUnifiedReportRequest request,
+        AiUnifiedReportAccess access,
+        CancellationToken ct = default);
 }
 
 public interface IAiToolRegistry
@@ -135,6 +142,12 @@ public interface IAiWritePreviewService
         long conversationId,
         string toolName,
         Dictionary<string, object?> arguments,
+        CancellationToken ct = default);
+
+    Task<ServiceResult<AiActionProposalDto>> ReviseProposalAsync(
+        AiPermissionSnapshot permissions,
+        long proposalId,
+        Dictionary<string, object?> updatedArguments,
         CancellationToken ct = default);
 }
 

@@ -147,14 +147,27 @@ public class AiMeterService : IAiMeterService
         var extractionSummary = JsonSerializer.Serialize(new
         {
             engineRes.MeterType,
+            engineRes.DocumentTitle,
             engineRes.ReadingValue,
             engineRes.Unit,
             engineRes.Confidence,
             MatchedVehicleId = matchedVehicleId,
             MatchedVehicleNumber = matchedVehicleNumber,
             engineRes.BillAmount,
+            engineRes.SubtotalAmount,
+            engineRes.TaxAmount,
             engineRes.VendorName,
-            engineRes.BillDate
+            engineRes.BillNumber,
+            engineRes.BillDate,
+            engineRes.PaymentMode,
+            engineRes.CategoryHint,
+            engineRes.FuelLiters,
+            engineRes.PricePerLiter,
+            engineRes.MaintenanceTypeHint,
+            engineRes.DriverName,
+            engineRes.LicenseNo,
+            engineRes.LicenseExpiryDate,
+            engineRes.LineItems
         });
         await _aiRepo.UpdateMediaAssetExtractionAsync(media.MediaAssetId, extractionSummary, engineRes.InjectionDetected, ct);
 
@@ -163,6 +176,7 @@ public class AiMeterService : IAiMeterService
             MediaAssetId = media.MediaAssetId,
             StorageUrl = _cloudinary.GetAccessibleUrl(media.StorageUrl) ?? media.StorageUrl,
             MeterType = engineRes.MeterType,
+            DocumentTitle = engineRes.DocumentTitle,
             ReadingValue = engineRes.ReadingValue,
             Unit = engineRes.Unit,
             Confidence = engineRes.Confidence,
@@ -171,14 +185,28 @@ public class AiMeterService : IAiMeterService
             MatchedVehicleNumber = matchedVehicleNumber,
             CurrentVehicleKilometers = currentKm,
             BillAmount = engineRes.BillAmount,
+            SubtotalAmount = engineRes.SubtotalAmount,
+            TaxAmount = engineRes.TaxAmount,
             VendorName = engineRes.VendorName,
+            BillNumber = engineRes.BillNumber,
             BillDate = engineRes.BillDate,
+            PaymentMode = engineRes.PaymentMode,
             CategoryHint = engineRes.CategoryHint,
+            FuelLiters = engineRes.FuelLiters,
+            PricePerLiter = engineRes.PricePerLiter,
+            MaintenanceTypeHint = engineRes.MaintenanceTypeHint,
+            NextServiceReading = engineRes.NextServiceReading,
+            DriverName = engineRes.DriverName,
+            LicenseNo = engineRes.LicenseNo,
+            LicenseExpiryDate = engineRes.LicenseExpiryDate,
+            LineItems = engineRes.LineItems,
             DetectedText = engineRes.DetectedText,
             Warnings = engineRes.Warnings,
             InjectionDetected = engineRes.InjectionDetected,
             RequiresReview = true,
-            FallbackNotice = engineRes.FallbackNotice
+            FallbackNotice = engineRes.FallbackNotice,
+            ProviderKey = engineRes.Usage.ProviderKey,
+            ModelName = engineRes.Usage.ModelName
         });
     }
 
@@ -210,15 +238,38 @@ public class AiMeterService : IAiMeterService
             conversationId = conv.ConversationId;
         }
 
-        var args = new Dictionary<string, object?>
+        Dictionary<string, object?> args = request.TargetAction.Trim().ToLowerInvariant() switch
         {
-            ["vehicleId"] = request.VehicleId,
-            ["readingValue"] = request.ReadingValue,
-            ["serviceReading"] = request.ReadingValue,
-            ["nextServiceReading"] = request.NextServiceReading,
-            ["maintenanceTypeId"] = request.MaintenanceTypeId,
-            ["serviceDate"] = request.ServiceDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            ["description"] = request.Notes
+            "create_expense" => new Dictionary<string, object?>
+            {
+                ["title"] = request.Title,
+                ["categoryName"] = request.CategoryName,
+                ["amount"] = request.Amount,
+                ["expenseDate"] = request.ExpenseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                ["paymentMode"] = request.PaymentMode ?? "Cash",
+                ["vendorName"] = request.VendorName,
+                ["billNumber"] = request.BillNumber,
+                ["vehicleId"] = request.VehicleId is > 0 ? request.VehicleId : null,
+                ["description"] = request.Notes
+            },
+            "create_user" => new Dictionary<string, object?>
+            {
+                ["name"] = request.DriverName,
+                ["roleName"] = "Driver",
+                ["phoneNo"] = request.PhoneNo,
+                ["licenseNo"] = request.LicenseNo,
+                ["licenseExpiryDate"] = request.LicenseExpiryDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            },
+            _ => new Dictionary<string, object?>
+            {
+                ["vehicleId"] = request.VehicleId,
+                ["readingValue"] = request.ReadingValue,
+                ["serviceReading"] = request.ReadingValue,
+                ["nextServiceReading"] = request.NextServiceReading,
+                ["maintenanceTypeId"] = request.MaintenanceTypeId,
+                ["serviceDate"] = request.ServiceDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                ["description"] = request.Notes
+            }
         };
 
         var preview = await _writePreview.PrepareWriteProposalAsync(perms, conversationId, request.TargetAction, args, ct);

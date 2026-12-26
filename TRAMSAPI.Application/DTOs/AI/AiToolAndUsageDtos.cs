@@ -8,6 +8,7 @@ public class AiMeterAnalyzeResponseDto
     public long MediaAssetId { get; set; }
     public string StorageUrl { get; set; } = string.Empty;
     public string MeterType { get; set; } = "unknown";
+    public string? DocumentTitle { get; set; }
     public decimal? ReadingValue { get; set; }
     public string? Unit { get; set; }
     public double Confidence { get; set; }
@@ -16,14 +17,28 @@ public class AiMeterAnalyzeResponseDto
     public string? MatchedVehicleNumber { get; set; }
     public decimal? CurrentVehicleKilometers { get; set; }
     public decimal? BillAmount { get; set; }
+    public decimal? SubtotalAmount { get; set; }
+    public decimal? TaxAmount { get; set; }
     public string? VendorName { get; set; }
+    public string? BillNumber { get; set; }
     public string? BillDate { get; set; }
+    public string? PaymentMode { get; set; }
     public string? CategoryHint { get; set; }
+    public decimal? FuelLiters { get; set; }
+    public decimal? PricePerLiter { get; set; }
+    public string? MaintenanceTypeHint { get; set; }
+    public decimal? NextServiceReading { get; set; }
+    public string? DriverName { get; set; }
+    public string? LicenseNo { get; set; }
+    public string? LicenseExpiryDate { get; set; }
+    public List<string> LineItems { get; set; } = new();
     public string DetectedText { get; set; } = string.Empty;
     public List<string> Warnings { get; set; } = new();
     public bool InjectionDetected { get; set; }
     public bool RequiresReview { get; set; } = true;
     public string? FallbackNotice { get; set; }
+    public string? ProviderKey { get; set; }
+    public string? ModelName { get; set; }
 }
 
 public class AiMeterPrepareSaveRequestDto
@@ -40,6 +55,17 @@ public class AiMeterPrepareSaveRequestDto
     public long? MaintenanceTypeId { get; set; }
     public DateOnly? ServiceDate { get; set; }
     public decimal? NextServiceReading { get; set; }
+    public string? Title { get; set; }
+    public string? CategoryName { get; set; }
+    public decimal? Amount { get; set; }
+    public DateOnly? ExpenseDate { get; set; }
+    public string? PaymentMode { get; set; }
+    public string? VendorName { get; set; }
+    public string? BillNumber { get; set; }
+    public string? DriverName { get; set; }
+    public string? PhoneNo { get; set; }
+    public string? LicenseNo { get; set; }
+    public DateOnly? LicenseExpiryDate { get; set; }
     public string? Notes { get; set; }
 }
 

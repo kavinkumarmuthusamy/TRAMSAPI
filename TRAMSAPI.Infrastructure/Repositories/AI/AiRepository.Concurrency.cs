@@ -57,6 +57,15 @@ public partial class AiRepository
         await _context.SaveChangesAsync(ct);
     }
 
+    public async Task UpdateProposalPreviewMetadataAsync(long proposalId, string previewJson, CancellationToken ct = default)
+    {
+        var proposal = await _context.AiActionProposals.FirstOrDefaultAsync(p => p.ProposalId == proposalId, ct);
+        if (proposal == null) return;
+
+        proposal.PreviewJson = previewJson;
+        await _context.SaveChangesAsync(ct);
+    }
+
     public async Task<string?> ComputeTargetEntityVersionAsync(
         long tenantId,
         string targetEntityType,

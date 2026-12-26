@@ -108,7 +108,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
                 new());
         }
 
-        return tool.Name.ToLowerInvariant() switch
+        var outcome = tool.Name.ToLowerInvariant() switch
         {
             "create_expense" => await PrepareCreateExpenseAsync(permissions, conversationId, tool, arguments, ct),
             "update_expense" => await PrepareUpdateOrDeleteExpenseAsync(permissions, conversationId, tool, arguments, isDelete: false, ct),
@@ -125,6 +125,13 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "create_salary_config" => await PrepareCreateSalaryConfigAsync(permissions, conversationId, tool, arguments, ct),
             _ => new AiWritePreviewOutcome(false, false, false, $"No preview handler for '{toolName}'.", null, new())
         };
+
+        if (outcome.Succeeded && outcome.Proposal != null)
+        {
+            await AttachEditableMetadataAsync(outcome.Proposal, arguments, ct);
+        }
+
+        return outcome;
     }
 
     private async Task<AiWritePreviewOutcome> PersistProposalAsync(

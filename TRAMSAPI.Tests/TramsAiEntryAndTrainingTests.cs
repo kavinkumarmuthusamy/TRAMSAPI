@@ -966,4 +966,423 @@ public partial class TramsAiSecurityAndWorkflowTests
         Assert.True(trRep.Succeeded);
         Assert.Contains("ai_training_report", trRep.OutputJson);
     }
+
+    [Fact]
+    public async Task AllCalculationTools_VerifySalaryExpenseProfitAndMaintenanceDueWithRbac()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var actions = await harness.Db.ActionMasters.IgnoreQueryFilters()
+            .ToDictionaryAsync(a => a.ActionName, a => a.ActionId, StringComparer.OrdinalIgnoreCase);
+
+        long pid = 99501;
+        foreach (var mk in new[] { "jobs", "financials", "reports", "settings" })
+        {
+            var mid = menus.First(m => m.MenuKey == mk).MenuId;
+            foreach (var act in new[] { "View", "Create", "Edit" })
+            {
+                if (!harness.Db.AccessPermissionMappings.Any(p => p.RoleId == 101 && p.MenuId == mid && p.ActionId == actions[act]))
+                {
+                    harness.Db.AccessPermissionMappings.Add(new AccessPermissionMapping
+                    {
+                        AccessPermissionId = pid++, TenantId = 100, RoleId = 101, MenuId = mid, ActionId = actions[act], IsActive = true
+                    });
+                }
+            }
+        }
+
+        // Pure Driver role (IsDriverOnly = true) with financials:View only
+        var finMenuId = menus.First(m => m.MenuKey == "financials").MenuId;
+        var aiMenuId = menus.First(m => m.MenuKey == "ai_assistant").MenuId;
+        harness.Db.Roles.AddRange(
+            new Role { RoleId = 113, TenantId = 100, RoleName = "Driver", IsActive = true },
+            new Role { RoleId = 114, TenantId = 100, RoleName = "Customer", IsActive = true }
+        );
+        harness.Db.AccessPermissionMappings.AddRange(
+            new AccessPermissionMapping { AccessPermissionId = pid++, TenantId = 100, RoleId = 113, MenuId = finMenuId, ActionId = actions["View"], IsActive = true },
+            new AccessPermissionMapping { AccessPermissionId = pid++, TenantId = 100, RoleId = 113, MenuId = aiMenuId, ActionId = actions["View"], IsActive = true }
+        );
+        harness.Db.Users.AddRange(
+            new User { UserId = 1301, TenantId = 100, Name = "Selvam Driver", Email = "selvam.drv@alpha.test", PhoneNo = "9876501301", PasswordHash = "x", IsActive = true },
+            new User { UserId = 1302, TenantId = 100, Name = "Mani Loader", Email = "mani.ldr@alpha.test", PhoneNo = "9876501302", PasswordHash = "x", IsActive = true },
+            new User { UserId = 1303, TenantId = 100, Name = "Kaveri Farms", Email = "kaveri@alpha.test", PhoneNo = "9876501303", PasswordHash = "x", IsActive = true }
+        );
+        harness.Db.UserRoleMappings.AddRange(
+            new UserRoleMapping { UserRoleId = 1301, TenantId = 100, UserId = 1301, RoleId = 113, IsActive = true },
+            new UserRoleMapping { UserRoleId = 1302, TenantId = 100, UserId = 1302, RoleId = 113, IsActive = true },
+            new UserRoleMapping { UserRoleId = 1303, TenantId = 100, UserId = 1303, RoleId = 114, IsActive = true }
+        );
+
+        var nowIst = DateTime.UtcNow.AddHours(5.5);
+        var monthStart = new DateOnly(nowIst.Year, nowIst.Month, 1);
+        harness.Db.SalaryConfigs.AddRange(
+            new SalaryConfig
+            {
+                SalaryConfigId = 5001, TenantId = 100, UserId = 1301, RoleId = 113,
+                SalaryBasis = SalaryBasisType.Monthly_Fixed, SalaryAmount = 30000m, DefaultBata = 200m,
+                EffectiveFrom = monthStart, IsActive = true, CreatedBy = 1001
+            },
+            new SalaryConfig
+            {
+                SalaryConfigId = 5002, TenantId = 100, UserId = 1302, RoleId = 113,
+                SalaryBasis = SalaryBasisType.Monthly_Fixed, SalaryAmount = 15000m, DefaultBata = 100m,
+                EffectiveFrom = monthStart, IsActive = true, CreatedBy = 1001
+            }
+        );
+        var tallyTime = new DateTime(nowIst.Year, nowIst.Month, Math.Min(15, DateTime.DaysInMonth(nowIst.Year, nowIst.Month)), 10, 0, 0, DateTimeKind.Utc);
+        harness.Db.AmountTallies.AddRange(
+            new AmountTally { AmountTallyId = 5001, TenantId = 100, UserId = 1301, Amount = 5000m, TransactionType = TransactionType.Salary, CreatedAt = tallyTime, CreatedBy = 1001 },
+            new AmountTally { AmountTallyId = 5002, TenantId = 100, UserId = 1301, Amount = 1000m, TransactionType = TransactionType.Withdrawal, CreatedAt = tallyTime, CreatedBy = 1001 }
+        );
+
+        harness.Db.MaintenanceTypes.Add(new MaintenanceType
+        {
+            MaintenanceTypeId = 5001, TenantId = 100, MaintenanceName = "Engine Service", IsActive = true, CreatedBy = 1001
+        });
+        // TN561234 CurrentKilometers is 14000, NextServiceReading 13500 -> RemainingUnits = -500 (OVERDUE)
+        harness.Db.VehicleMaintenanceRecords.Add(new VehicleMaintenanceRecord
+        {
+            VehicleMaintenanceRecordId = 5001, TenantId = 100, VehicleId = 1001, MaintenanceTypeId = 5001,
+            ServiceDate = monthStart, ServiceReading = 11000m, NextServiceReading = 13500m, CreatedBy = 1001
+        });
+        harness.Db.ExpenseCategories.Add(new ExpenseCategory
+        {
+            ExpenseCategoryId = 5001, TenantId = 100, CategoryName = "Maintenance", IsActive = true, CreatedBy = 1001
+        });
+        harness.Db.Expenses.Add(new Expense
+        {
+            ExpenseId = 5001, TenantId = 100, ExpenseCategoryId = 5001, IsForVehicle = true, VehicleId = 1001,
+            VehicleMaintenanceRecordId = 5001, ExpenseDate = monthStart, Title = "Oil Filter Change", Amount = 2400m, PaymentMode = "Cash", CreatedBy = 1001
+        });
+        await harness.Db.SaveChangesAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var permChecker = harness.GetService<IAiPermissionChecker>();
+        var readExec = harness.GetService<IAiReadToolExecutor>();
+        var previewSvc = harness.GetService<IAiWritePreviewService>();
+        var confirmSvc = harness.GetService<IAiWriteConfirmationService>();
+        var aiRepo = harness.GetService<IAiRepository>();
+        var adminPerms = await permChecker.GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+
+        // Create a ₹15,000 Job via AI flow so profit calculation has live revenue
+        var conv = await aiRepo.CreateConversationAsync(new AiConversation
+        {
+            TenantId = 100, UserId = 1001, Title = "Calc Test", Language = "en", ProviderKey = "local-inbuilt", ModelName = "trams-inbuilt-nlp"
+        });
+        var jobPrev = await previewSvc.PrepareWriteProposalAsync(adminPerms!, conv.ConversationId, "create_job", new()
+        {
+            ["customerName"] = "Kaveri Farms", ["vehicleNumber"] = "TN561234",
+            ["unitType"] = "Hours", ["quantity"] = 10m, ["ratePerUnit"] = 1500m
+        });
+        Assert.True(jobPrev.Succeeded, jobPrev.ErrorMessage);
+        var jobConf = await confirmSvc.ConfirmAsync(100, 1001, false, new[] { "FleetAdmin" }, jobPrev.Proposal!.ProposalId, jobPrev.Proposal.ConfirmationToken!);
+        Assert.True(jobConf.Success, jobConf.Message);
+
+        // 1. Single-staff salary calculation + Fleet salary calculation
+        var salRes = await readExec.ExecuteReadToolAsync(adminPerms!, "get_salary_calculation", new()
+        {
+            ["staffName"] = "Selvam Driver", ["year"] = (long)nowIst.Year, ["month"] = (long)nowIst.Month
+        });
+        Assert.True(salRes.Succeeded, salRes.OutputJson);
+        Assert.Contains("\"CalcType\":\"salary_calculation\"", salRes.OutputJson);
+        Assert.Contains("\"MonthlyFixedBase\":30000", salRes.OutputJson);
+        Assert.Contains("\"SalaryPaid\":5000", salRes.OutputJson);
+        Assert.Contains("\"Withdrawals\":1000", salRes.OutputJson);
+
+        var fleetSalRes = await readExec.ExecuteReadToolAsync(adminPerms!, "get_salary_calculation", new()
+        {
+            ["year"] = (long)nowIst.Year, ["month"] = (long)nowIst.Month
+        });
+        Assert.True(fleetSalRes.Succeeded, fleetSalRes.OutputJson);
+        Assert.Contains("\"CalcType\":\"fleet_salary_calculation\"", fleetSalRes.OutputJson);
+
+        // 2. Expense & Net Operating Profit calculation (Fuel=1800 + Maint=2400 -> Total=4200, Revenue=15000)
+        var expProfitRes = await readExec.ExecuteReadToolAsync(adminPerms!, "get_expense_and_profit_calculation", new());
+        Assert.True(expProfitRes.Succeeded, expProfitRes.OutputJson);
+        Assert.Contains("\"CalcType\":\"expense_and_profit_calculation\"", expProfitRes.OutputJson);
+        Assert.Contains("\"FuelExpenseTotal\":1800", expProfitRes.OutputJson);
+        Assert.Contains("\"MaintenanceExpenseTotal\":2400", expProfitRes.OutputJson);
+        Assert.Contains("\"TotalExpenseAmount\":4200", expProfitRes.OutputJson);
+        Assert.Contains("\"TotalJobRevenue\":15000", expProfitRes.OutputJson);
+        Assert.DoesNotContain("\"NetOperatingProfit\":null", expProfitRes.OutputJson);
+
+        // 3. Maintenance Due & Cost calculation (RemainingUnits = 13500 - 14000 = -500 -> OVERDUE)
+        var maintDueRes = await readExec.ExecuteReadToolAsync(adminPerms!, "get_maintenance_due_calculation", new()
+        {
+            ["vehicleNumber"] = "TN561234"
+        });
+        Assert.True(maintDueRes.Succeeded, maintDueRes.OutputJson);
+        Assert.Contains("\"CalcType\":\"maintenance_due_calculation\"", maintDueRes.OutputJson);
+        Assert.Contains("\"OverdueCount\":1", maintDueRes.OutputJson);
+        Assert.Contains("\"RemainingUnits\":-500", maintDueRes.OutputJson);
+        Assert.Contains("\"TotalMaintenanceExpenseCost\":2400", maintDueRes.OutputJson);
+
+        // 4. RBAC Enforcement:
+        // (a) ExpenseViewer (only expenses:View) is denied salary & maintenance due, and expense_and_profit hides Revenue/Profit
+        harness.CurrentUser.ActAs(100, 1002, "Meena Viewer", "ExpenseViewer");
+        var viewerPerms = await permChecker.GetLivePermissionsAsync(100, 1002, false, new[] { "ExpenseViewer" });
+        Assert.False((await readExec.ExecuteReadToolAsync(viewerPerms!, "get_salary_calculation", new())).Succeeded);
+        Assert.False((await readExec.ExecuteReadToolAsync(viewerPerms!, "get_maintenance_due_calculation", new())).Succeeded);
+
+        var viewerExpRes = await readExec.ExecuteReadToolAsync(viewerPerms!, "get_expense_and_profit_calculation", new());
+        Assert.True(viewerExpRes.Succeeded, viewerExpRes.OutputJson);
+        Assert.Contains("\"TotalExpenseAmount\":4200", viewerExpRes.OutputJson);
+        Assert.Contains("\"TotalJobRevenue\":null", viewerExpRes.OutputJson);
+        Assert.Contains("\"NetOperatingProfit\":null", viewerExpRes.OutputJson);
+
+        // (b) Driver (IsDriverOnly = true) asking for "Mani Loader" is forced back to own UserId (1301 = Selvam Driver)
+        harness.CurrentUser.ActAs(100, 1301, "Selvam Driver", "Driver");
+        var driverPerms = await permChecker.GetLivePermissionsAsync(100, 1301, false, new[] { "Driver" });
+        var drvSalRes = await readExec.ExecuteReadToolAsync(driverPerms!, "get_salary_calculation", new()
+        {
+            ["staffName"] = "Mani Loader", ["year"] = (long)nowIst.Year, ["month"] = (long)nowIst.Month
+        });
+        Assert.True(drvSalRes.Succeeded, drvSalRes.OutputJson);
+        Assert.Contains("\"UserId\":1301", drvSalRes.OutputJson);
+        Assert.DoesNotContain("\"UserId\":1302", drvSalRes.OutputJson);
+    }
+
+    [Fact]
+    public async Task UnifiedCrossTableReport_JoinsAllTablesAndEnforcesParticularFiltersAndRbac()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var actions = await harness.Db.ActionMasters.IgnoreQueryFilters()
+            .ToDictionaryAsync(a => a.ActionName, a => a.ActionId, StringComparer.OrdinalIgnoreCase);
+
+        long pid = 99801;
+        foreach (var mk in new[] { "jobs", "job_payments", "implements", "drivers", "financials", "reports", "settings" })
+        {
+            var mid = menus.First(m => m.MenuKey == mk).MenuId;
+            foreach (var act in new[] { "View", "Create", "Edit" })
+            {
+                if (!harness.Db.AccessPermissionMappings.Any(p => p.RoleId == 101 && p.MenuId == mid && p.ActionId == actions[act]))
+                {
+                    harness.Db.AccessPermissionMappings.Add(new AccessPermissionMapping
+                    {
+                        AccessPermissionId = pid++, TenantId = 100, RoleId = 101, MenuId = mid, ActionId = actions[act], IsActive = true
+                    });
+                }
+            }
+        }
+
+        var drvRole = new Role { RoleId = 601, TenantId = 100, RoleName = "Driver", IsActive = true };
+        var ldrRole = new Role { RoleId = 602, TenantId = 100, RoleName = "Loader/Unloader", IsActive = true };
+        var custRole = new Role { RoleId = 603, TenantId = 100, RoleName = "Customer", IsActive = true };
+        harness.Db.Roles.AddRange(drvRole, ldrRole, custRole);
+
+        // Grant restricted Driver role reports:View + jobs:View + financials:View to test row & financial redaction
+        foreach (var mk in new[] { "reports", "jobs", "financials", "ai_assistant" })
+        {
+            var mid = menus.First(m => m.MenuKey == mk).MenuId;
+            harness.Db.AccessPermissionMappings.Add(new AccessPermissionMapping
+            {
+                AccessPermissionId = pid++, TenantId = 100, RoleId = 601, MenuId = mid, ActionId = actions["View"], IsActive = true
+            });
+        }
+
+        harness.Db.Users.AddRange(
+            new User { UserId = 6101, TenantId = 100, Name = "Ravi Driver", Email = "ravi.u@alpha.test", PhoneNo = "9876506101", PasswordHash = "x", IsActive = true },
+            new User { UserId = 6102, TenantId = 100, Name = "Mani Loader", Email = "mani.u@alpha.test", PhoneNo = "9876506102", PasswordHash = "x", IsActive = true },
+            new User { UserId = 6201, TenantId = 100, Name = "Selvam Farms", Email = "selvam.u@alpha.test", PhoneNo = "9876506201", PasswordHash = "x", IsActive = true },
+            new User { UserId = 6202, TenantId = 100, Name = "Arjun Mills", Email = "arjun.u@alpha.test", PhoneNo = "9876506202", PasswordHash = "x", IsActive = true }
+        );
+        harness.Db.UserRoleMappings.AddRange(
+            new UserRoleMapping { UserRoleId = 6101, TenantId = 100, UserId = 6101, RoleId = 601, IsActive = true },
+            new UserRoleMapping { UserRoleId = 6102, TenantId = 100, UserId = 6102, RoleId = 602, IsActive = true },
+            new UserRoleMapping { UserRoleId = 6201, TenantId = 100, UserId = 6201, RoleId = 603, IsActive = true },
+            new UserRoleMapping { UserRoleId = 6202, TenantId = 100, UserId = 6202, RoleId = 603, IsActive = true }
+        );
+
+        harness.Db.VehicleTypes.Add(new VehicleType { VehicleTypeId = 6002, TenantId = 100, VehicleCategoryId = 1001, TypeName = "Lorry", CreatedBy = 1001 });
+        harness.Db.Vehicles.Add(new Vehicle
+        {
+            VehicleId = 6002, TenantId = 100, VehicleTypeId = 6002, VehicleBrandId = 1001, FuelTypeId = 1001,
+            VehicleNumber = "TN36L9999", ModelName = "Eicher Pro", CurrentKilometers = 5000, CreatedBy = 1001
+        });
+        harness.Db.ImplementationMasters.Add(new ImplementationMaster
+        {
+            ImplementationMasterId = 6001, TenantId = 100, VehicleTypeId = 1001, ImplementationName = "kalappai", IsActive = true, CreatedBy = 1001
+        });
+        harness.Db.ImplementAssets.Add(new ImplementAsset
+        {
+            ImplementAssetId = 6001, TenantId = 100, ImplementMasterId = 6001, ImplementCode = "5KA001", Name = "5 kalappai", Status = Status.Active, CreatedBy = 1001
+        });
+
+        var day1 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-2));
+        var day2 = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+        harness.Db.Jobs.AddRange(
+            new Job { JobId = 6001, TenantId = 100, JobKey = "JOB-6001", CustomerId = 6201, JobStartDate = day1, WorkLocation = "Pollachi", JobStatus = JobStatusType.Completed, SubtotalAmount = 12000m, AdditionalAmount = 0m, TotalAmount = 12000m, CreatedBy = 1001 },
+            new Job { JobId = 6002, TenantId = 100, JobKey = "JOB-6002", CustomerId = 6202, JobStartDate = day2, WorkLocation = "Salem", JobStatus = JobStatusType.Completed, SubtotalAmount = 10000m, AdditionalAmount = 0m, TotalAmount = 10000m, CreatedBy = 1001 }
+        );
+        harness.Db.JobVehicleLogs.AddRange(
+            new JobVehicleLog { JobVehicleLogId = 6001, TenantId = 100, JobId = 6001, WorkDate = day1, VehicleId = 1001, ImplementAssetId = 6001, LineTotalAmount = 12000m, CreatedBy = 1001 },
+            new JobVehicleLog { JobVehicleLogId = 6002, TenantId = 100, JobId = 6002, WorkDate = day2, VehicleId = 6002, ImplementAssetId = null, LineTotalAmount = 10000m, CreatedBy = 1001 }
+        );
+        harness.Db.JobBillingItems.AddRange(
+            new JobBillingItem { JobBillingItemId = 6001, TenantId = 100, JobVehicleLogId = 6001, ChargeType = ChargeType.Base_Vehicle_Charge, UnitType = UnitsType.Hours, Quantity = 12m, RatePerUnit = 1000m, Amount = 12000m },
+            new JobBillingItem { JobBillingItemId = 6002, TenantId = 100, JobVehicleLogId = 6002, ChargeType = ChargeType.Base_Vehicle_Charge, UnitType = UnitsType.Trip, Quantity = 2m, RatePerUnit = 5000m, Amount = 10000m }
+        );
+        harness.Db.JobCrewAssignments.AddRange(
+            new JobCrewAssignment { JobCrewId = 6001, TenantId = 100, JobVehicleLogId = 6001, UserId = 6101, RoleId = 601, EarnedAmount = 1500m, BataAllowance = 200m, CreatedBy = 1001 },
+            new JobCrewAssignment { JobCrewId = 6002, TenantId = 100, JobVehicleLogId = 6002, UserId = 6102, RoleId = 602, EarnedAmount = 1200m, BataAllowance = 100m, CreatedBy = 1001 }
+        );
+        harness.Db.JobPayments.AddRange(
+            new JobPayment { JobPaymentId = 6001, TenantId = 100, JobId = 6001, JobKey = "JOB-6001", CollectedAmount = 4000m, PaymentType = "UPI", SettlementStatus = SettlementType.Partially_Paid, CreatedBy = 1001 },
+            new JobPayment { JobPaymentId = 6002, TenantId = 100, JobId = 6002, JobKey = "JOB-6002", CollectedAmount = 10000m, PaymentType = "Cash", SettlementStatus = SettlementType.Fully_Paid, CreatedBy = 1001 }
+        );
+        harness.Db.MaintenanceTypes.Add(new MaintenanceType { MaintenanceTypeId = 6001, TenantId = 100, MaintenanceName = "Oil Change", IsActive = true, CreatedBy = 1001 });
+        harness.Db.VehicleMaintenanceRecords.Add(new VehicleMaintenanceRecord
+        {
+            VehicleMaintenanceRecordId = 6001, TenantId = 100, VehicleId = 1001, MaintenanceTypeId = 6001,
+            ServiceDate = day1, ServiceReading = 12000m, NextServiceReading = 13800m, CreatedBy = 1001
+        });
+        harness.Db.ExpenseCategories.Add(new ExpenseCategory { ExpenseCategoryId = 6001, TenantId = 100, CategoryName = "Maintenance", IsActive = true, CreatedBy = 1001 });
+        harness.Db.Expenses.Add(new Expense
+        {
+            ExpenseId = 6001, TenantId = 100, ExpenseCategoryId = 6001, IsForVehicle = true, VehicleId = 1001,
+            VehicleMaintenanceRecordId = 6001, ExpenseDate = day1, Title = "Tractor Oil Change", Amount = 2400m, PaymentMode = "UPI", CreatedBy = 1001
+        });
+        harness.Db.AmountTallies.Add(new AmountTally
+        {
+            AmountTallyId = 6001, TenantId = 100, UserId = 6101, JobCrewId = 6001, Amount = 1500m, TransactionType = TransactionType.Salary, Incentive = 200m, CreatedBy = 1001
+        });
+        await harness.Db.SaveChangesAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var permChecker = harness.GetService<IAiPermissionChecker>();
+        var readExec = harness.GetService<IAiReadToolExecutor>();
+        var adminPerms = await permChecker.GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+
+        // 1. Single comprehensive joined query grouped by vehicle across ALL tables
+        var compRes = await readExec.ExecuteReadToolAsync(adminPerms!, "query_unified_report", new()
+        {
+            ["reportType"] = "comprehensive",
+            ["groupBy"] = "vehicle"
+        });
+        Assert.True(compRes.Succeeded, compRes.OutputJson);
+        Assert.Contains("\"CalcType\":\"unified_cross_table_report\"", compRes.OutputJson);
+        Assert.Contains("\"TotalJobsCount\":2", compRes.OutputJson);
+        Assert.Contains("\"TotalBilled\":22000", compRes.OutputJson);
+        Assert.Contains("\"TotalCollected\":14000", compRes.OutputJson);
+        Assert.Contains("\"TotalPendingBalance\":8000", compRes.OutputJson);
+        Assert.Contains("\"TotalExpenses\":4200", compRes.OutputJson);
+        Assert.Contains("\"OverdueMaintenanceCount\":1", compRes.OutputJson);
+        Assert.Contains("\"GroupKey\":\"TN561234\"", compRes.OutputJson);
+        Assert.Contains("\"GroupKey\":\"TN36L9999\"", compRes.OutputJson);
+
+        // 2. Particular multi-table filter: Tractor + kalappai + Ravi + unpaid + UPI
+        var filtRes = await readExec.ExecuteReadToolAsync(adminPerms!, "query_unified_report", new()
+        {
+            ["reportType"] = "comprehensive",
+            ["vehicleTypeName"] = "Tractor",
+            ["implementCategory"] = "kalappai",
+            ["crewName"] = "Ravi",
+            ["paymentStatus"] = "unpaid",
+            ["paymentMode"] = "UPI"
+        });
+        Assert.True(filtRes.Succeeded, filtRes.OutputJson);
+        Assert.Contains("JOB-6001", filtRes.OutputJson);
+        Assert.Contains("Selvam Farms", filtRes.OutputJson);
+        Assert.DoesNotContain("JOB-6002", filtRes.OutputJson);
+        Assert.DoesNotContain("Arjun Mills", filtRes.OutputJson);
+
+        // 3. Unpaid grouped by client
+        var cliRes = await readExec.ExecuteReadToolAsync(adminPerms!, "query_unified_report", new()
+        {
+            ["reportType"] = "unpaid",
+            ["groupBy"] = "client"
+        });
+        Assert.True(cliRes.Succeeded, cliRes.OutputJson);
+        Assert.Contains("Selvam Farms", cliRes.OutputJson);
+        Assert.DoesNotContain("Arjun Mills", cliRes.OutputJson);
+
+        // 4. RBAC: ExpenseViewer (no reports:View) is denied; Driver sees ONLY own jobs/tallies & redacted company financials
+        harness.CurrentUser.ActAs(100, 1002, "Meena Viewer", "ExpenseViewer");
+        var viewerPerms = await permChecker.GetLivePermissionsAsync(100, 1002, false, new[] { "ExpenseViewer" });
+        Assert.False((await readExec.ExecuteReadToolAsync(viewerPerms!, "query_unified_report", new())).Succeeded);
+
+        harness.CurrentUser.ActAs(100, 6101, "Ravi Driver", "Driver");
+        var drvPerms = await permChecker.GetLivePermissionsAsync(100, 6101, false, new[] { "Driver" });
+        var drvUni = await readExec.ExecuteReadToolAsync(drvPerms!, "query_unified_report", new()
+        {
+            ["reportType"] = "comprehensive"
+        });
+        Assert.True(drvUni.Succeeded, drvUni.OutputJson);
+        Assert.Contains("JOB-6001", drvUni.OutputJson);
+        Assert.DoesNotContain("JOB-6002", drvUni.OutputJson);
+        Assert.Contains("\"TotalBilled\":null", drvUni.OutputJson);
+        Assert.Contains("\"TotalExpenses\":null", drvUni.OutputJson);
+        Assert.Contains("\"NetOperatingProfit\":null", drvUni.OutputJson);
+        Assert.Contains("\"ExpenseRows\":[]", drvUni.OutputJson);
+    }
+
+    [Fact]
+    public async Task ReviseProposal_UpdatesEditableFieldsAndConfirmationToken_WithRbacAndCancel()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var permChecker = harness.GetService<IAiPermissionChecker>();
+        var previewSvc = harness.GetService<IAiWritePreviewService>();
+        var confirmSvc = harness.GetService<IAiWriteConfirmationService>();
+        var aiRepo = harness.GetService<IAiRepository>();
+
+        var perms = await permChecker.GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+        var conv = await aiRepo.CreateConversationAsync(new AiConversation
+        {
+            TenantId = 100, UserId = 1001, Title = "Revise Proposal", Language = "en", ProviderKey = "local-inbuilt", ModelName = "trams-inbuilt-nlp"
+        });
+
+        // 1. Create initial Expense proposal and verify EditableFields populated
+        var initial = await previewSvc.PrepareWriteProposalAsync(perms!, conv.ConversationId, "create_expense", new()
+        {
+            ["title"] = "Diesel",
+            ["amount"] = 2000m,
+            ["paymentMode"] = "Cash",
+            ["vehicleNumber"] = "TN561234"
+        });
+        Assert.True(initial.Succeeded, initial.ErrorMessage);
+        Assert.NotEmpty(initial.Proposal!.EditableFields);
+        Assert.Contains(initial.Proposal.EditableFields, f => f.Key == "amount" && f.Value == "2000");
+
+        // 2. Revise Amount (2000 -> 2850), Title, and PaymentMode ("UPI") before confirming
+        var revisedRes = await previewSvc.ReviseProposalAsync(perms!, initial.Proposal.ProposalId, new()
+        {
+            ["amount"] = "2850",
+            ["title"] = "Full Diesel Tank",
+            ["paymentMode"] = "UPI"
+        });
+        Assert.True(revisedRes.Success, revisedRes.Message);
+        var revised = revisedRes.Data!;
+        Assert.NotEqual(initial.Proposal.ProposalId, revised.ProposalId);
+        Assert.Contains(revised.Changes, c => c.Field == "Amount" && c.After!.Contains("2,850"));
+        Assert.Contains(revised.Changes, c => c.Field == "Payment Mode" && c.After == "UPI");
+
+        // 3. Old proposal was automatically cancelled and cannot be confirmed anymore
+        var oldConfirm = await confirmSvc.ConfirmAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            initial.Proposal.ProposalId, initial.Proposal.ConfirmationToken!);
+        Assert.False(oldConfirm.Success);
+
+        // 4. Another user / viewer cannot revise Admin's proposal
+        harness.CurrentUser.ActAs(100, 1002, "Meena Viewer", "ExpenseViewer");
+        var viewerPerms = await permChecker.GetLivePermissionsAsync(100, 1002, false, new[] { "ExpenseViewer" });
+        var hijack = await previewSvc.ReviseProposalAsync(viewerPerms!, revised.ProposalId, new() { ["amount"] = "100" });
+        Assert.False(hijack.Success);
+
+        // 5. Confirm revised proposal saves exact edited values into DB
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var newConfirm = await confirmSvc.ConfirmAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            revised.ProposalId, revised.ConfirmationToken!);
+        Assert.True(newConfirm.Success, newConfirm.Message);
+        Assert.True(await harness.Db.Expenses.AnyAsync(e =>
+            e.TenantId == 100 && e.Title == "Full Diesel Tank" && e.Amount == 2850m && e.PaymentMode == "UPI"));
+    }
 }

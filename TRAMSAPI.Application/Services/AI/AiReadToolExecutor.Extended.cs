@@ -28,6 +28,18 @@ public partial class AiReadToolExecutor
             case "get_ai_training_report":
                 return await ExecuteGetAiTrainingReportAsync(permissions, arguments, ct);
 
+            case "get_salary_calculation":
+                return await ExecuteGetSalaryCalculationAsync(permissions, arguments, ct);
+
+            case "get_expense_and_profit_calculation":
+                return await ExecuteGetExpenseAndProfitCalculationAsync(permissions, arguments, query, fromDate, toDate, ct);
+
+            case "get_maintenance_due_calculation":
+                return await ExecuteGetMaintenanceDueCalculationAsync(permissions, arguments, query, fromDate, toDate, ct);
+
+            case "query_unified_report":
+                return await ExecuteQueryUnifiedReportAsync(permissions, arguments, query, fromDate, toDate, ct);
+
             case "search_organizations":
             {
                 var tenantService = _serviceProvider.GetRequiredService<ITenantService>();

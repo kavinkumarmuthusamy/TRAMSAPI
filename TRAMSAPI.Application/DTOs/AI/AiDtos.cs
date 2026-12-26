@@ -57,6 +57,15 @@ public class AiFieldDiffDto
     public string? After { get; set; }
 }
 
+public class AiEditableFieldDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string InputType { get; set; } = "text";
+    public string? Value { get; set; }
+    public List<string>? Options { get; set; }
+}
+
 public class AiActionProposalDto
 {
     public long ProposalId { get; set; }
@@ -76,6 +85,7 @@ public class AiActionProposalDto
     public DateTime ExpiresAt { get; set; }
     public DateTime? ExecutedAt { get; set; }
     public List<AiFieldDiffDto> Changes { get; set; } = new();
+    public List<AiEditableFieldDto> EditableFields { get; set; } = new();
     public string? ErrorMessage { get; set; }
 }
 
@@ -101,6 +111,12 @@ public class ConfirmAiActionRequestDto
     [Required(ErrorMessage = "Confirmation token is required.")]
     [StringLength(200)]
     public string ConfirmationToken { get; set; } = string.Empty;
+}
+
+public class ReviseAiActionRequestDto
+{
+    [Required(ErrorMessage = "Updated arguments are required.")]
+    public Dictionary<string, object?> UpdatedArguments { get; set; } = new();
 }
 
 public class AiConfirmActionResponseDto

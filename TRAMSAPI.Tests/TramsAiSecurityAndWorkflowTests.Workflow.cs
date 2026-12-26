@@ -301,4 +301,76 @@ public partial class TramsAiSecurityAndWorkflowTests
         Assert.Equal("OK", manualProbe.ProbeReply);
         Assert.Equal("gemini", manualProbe.ActiveProviderKey);
     }
+
+    [Fact]
+    public async Task ExpenseBillPhotoAnalysis_ReturnsMaxDataAndPreparesEditableExpenseProposal()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+
+        harness.FakeEngine.MeterHandler = _ => new AiEngineMeterResponseDto
+        {
+            MeterType = "expense_bill",
+            DocumentTitle = "Diesel - IndianOil",
+            BillAmount = 3807m,
+            SubtotalAmount = 3597m,
+            TaxAmount = 210m,
+            VendorName = "IndianOil",
+            BillNumber = "IOC-8841",
+            BillDate = "2026-12-26",
+            PaymentMode = "UPI",
+            CategoryHint = "Fuel",
+            FuelLiters = 40.5m,
+            PricePerLiter = 94.0m,
+            VehicleHint = "TN561234",
+            Unit = "INR",
+            Confidence = 0.92,
+            LineItems = new List<string> { "Diesel 40.5L @ 94.00 = 3807.00" },
+            DetectedText = "IndianOil Bill IOC-8841 TN561234 Rs. 3807",
+            FallbackNotice = "TRAMS local OCR needed deeper visual analysis; analyzed via openai.",
+            Usage = new AiEngineUsageDto { ProviderKey = "openai", ModelName = "gpt-4o-mini", TotalTokens = 140 }
+        };
+
+        var meterService = harness.GetService<IAiMeterService>();
+        var confirmService = harness.GetService<IAiWriteConfirmationService>();
+
+        await using var imgStream = new MemoryStream(Encoding.UTF8.GetBytes("fake-bill-bytes"));
+        var analyzeRes = await meterService.AnalyzeMeterAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            new FileUploadInput { Stream = imgStream, FileName = "bill.jpg", ContentType = "image/jpeg", Length = imgStream.Length },
+            "expense_bill", null, "auto", "en", null);
+
+        Assert.True(analyzeRes.Success, analyzeRes.Message);
+        Assert.Equal("Diesel - IndianOil", analyzeRes.Data!.DocumentTitle);
+        Assert.Equal(3807m, analyzeRes.Data.BillAmount);
+        Assert.Equal("IOC-8841", analyzeRes.Data.BillNumber);
+        Assert.Equal(40.5m, analyzeRes.Data.FuelLiters);
+        Assert.Equal("openai", analyzeRes.Data.ProviderKey);
+        Assert.Equal(1001L, analyzeRes.Data.MatchedVehicleId);
+
+        var prepRes = await meterService.PrepareSavePreviewAsync(100, 1001, false, new[] { "FleetAdmin" }, new AiMeterPrepareSaveRequestDto
+        {
+            MediaAssetId = analyzeRes.Data.MediaAssetId,
+            TargetAction = "create_expense",
+            VehicleId = 1001,
+            Title = analyzeRes.Data.DocumentTitle,
+            CategoryName = "Fuel",
+            Amount = 3807m,
+            ExpenseDate = new DateOnly(2026, 12, 26),
+            PaymentMode = "UPI",
+            VendorName = "IndianOil",
+            BillNumber = "IOC-8841"
+        });
+
+        Assert.True(prepRes.Success, prepRes.Message);
+        Assert.NotEmpty(prepRes.Data!.EditableFields);
+
+        var confirmRes = await confirmService.ConfirmAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            prepRes.Data.ProposalId, prepRes.Data.ConfirmationToken!);
+        Assert.True(confirmRes.Success, confirmRes.Message);
+        Assert.True(await harness.Db.Expenses.AnyAsync(e =>
+            e.TenantId == 100 && e.Title == "Diesel - IndianOil" && e.Amount == 3807m && e.BillNumber == "IOC-8841" && e.PaymentMode == "UPI"));
+    }
 }

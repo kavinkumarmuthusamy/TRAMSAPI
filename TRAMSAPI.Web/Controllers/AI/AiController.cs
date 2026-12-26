@@ -10,6 +10,7 @@ namespace TRAMSAPI.Web.Controllers.AI;
 public class AiController : ApiControllerBase
 {
     private readonly IAiChatService _chatService;
+    private readonly IAiWritePreviewService _previewService;
     private readonly IAiWriteConfirmationService _confirmService;
     private readonly IAiMeterService _meterService;
     private readonly IAiFeedbackUsageService _feedbackUsageService;
@@ -18,6 +19,7 @@ public class AiController : ApiControllerBase
 
     public AiController(
         IAiChatService chatService,
+        IAiWritePreviewService previewService,
         IAiWriteConfirmationService confirmService,
         IAiMeterService meterService,
         IAiFeedbackUsageService feedbackUsageService,
@@ -26,6 +28,7 @@ public class AiController : ApiControllerBase
         ICurrentUser currentUser) : base(currentUser)
     {
         _chatService = chatService;
+        _previewService = previewService;
         _confirmService = confirmService;
         _meterService = meterService;
         _feedbackUsageService = feedbackUsageService;
@@ -182,6 +185,25 @@ public class AiController : ApiControllerBase
             return error!;
 
         var result = await _confirmService.CancelAsync(resolvedTenantId, userId, proposalId, ct);
+        return FromServiceResult(result);
+    }
+
+    [HttpPost("actions/{proposalId:long}/revise")]
+    [EnableRateLimiting("AiLimiter")]
+    public async Task<IActionResult> ReviseAction(
+        long proposalId,
+        [FromBody] ReviseAiActionRequestDto request,
+        [FromQuery] long? tenantId,
+        CancellationToken ct)
+    {
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
+            return error!;
+
+        var perms = await _permissionChecker.GetLivePermissionsAsync(resolvedTenantId, userId, CurrentUser.IsSystemUser, CurrentUser.Roles, ct);
+        if (perms == null)
+            return FailResponse(StatusCodes.Status403Forbidden, "Active user permissions could not be verified.");
+
+        var result = await _previewService.ReviseProposalAsync(perms, proposalId, request.UpdatedArguments, ct);
         return FromServiceResult(result);
     }
 

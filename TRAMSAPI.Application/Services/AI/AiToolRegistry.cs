@@ -281,7 +281,7 @@ public partial class AiToolRegistry : IAiToolRegistry
     };
 
     private static readonly IReadOnlyList<AiToolDescriptor> AllToolDescriptors =
-        Registry.Concat(BuildExtendedReadTools()).ToList();
+        Registry.Concat(BuildExtendedReadTools()).Concat(BuildUnifiedReportTool()).ToList();
 
     private static readonly Dictionary<string, AiToolDescriptor> ByName =
         AllToolDescriptors.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);

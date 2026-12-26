@@ -241,6 +241,9 @@ public class AiEngineMeterRequestDto
     [JsonPropertyName("image_base64")]
     public string ImageBase64 { get; set; } = string.Empty;
 
+    [JsonPropertyName("raw_ocr_text")]
+    public string? RawOcrText { get; set; }
+
     [JsonPropertyName("allow_failover")]
     public bool? AllowFailover { get; set; }
 }
@@ -249,6 +252,9 @@ public class AiEngineMeterResponseDto
 {
     [JsonPropertyName("meter_type")]
     public string MeterType { get; set; } = "unknown";
+
+    [JsonPropertyName("document_title")]
+    public string? DocumentTitle { get; set; }
 
     [JsonPropertyName("reading_value")]
     public decimal? ReadingValue { get; set; }
@@ -265,14 +271,50 @@ public class AiEngineMeterResponseDto
     [JsonPropertyName("bill_amount")]
     public decimal? BillAmount { get; set; }
 
+    [JsonPropertyName("subtotal_amount")]
+    public decimal? SubtotalAmount { get; set; }
+
+    [JsonPropertyName("tax_amount")]
+    public decimal? TaxAmount { get; set; }
+
     [JsonPropertyName("vendor_name")]
     public string? VendorName { get; set; }
+
+    [JsonPropertyName("bill_number")]
+    public string? BillNumber { get; set; }
 
     [JsonPropertyName("bill_date")]
     public string? BillDate { get; set; }
 
+    [JsonPropertyName("payment_mode")]
+    public string? PaymentMode { get; set; }
+
     [JsonPropertyName("category_hint")]
     public string? CategoryHint { get; set; }
+
+    [JsonPropertyName("fuel_liters")]
+    public decimal? FuelLiters { get; set; }
+
+    [JsonPropertyName("price_per_liter")]
+    public decimal? PricePerLiter { get; set; }
+
+    [JsonPropertyName("maintenance_type_hint")]
+    public string? MaintenanceTypeHint { get; set; }
+
+    [JsonPropertyName("next_service_reading")]
+    public decimal? NextServiceReading { get; set; }
+
+    [JsonPropertyName("driver_name")]
+    public string? DriverName { get; set; }
+
+    [JsonPropertyName("license_no")]
+    public string? LicenseNo { get; set; }
+
+    [JsonPropertyName("license_expiry_date")]
+    public string? LicenseExpiryDate { get; set; }
+
+    [JsonPropertyName("line_items")]
+    public List<string> LineItems { get; set; } = new();
 
     [JsonPropertyName("detected_text")]
     public string DetectedText { get; set; } = string.Empty;

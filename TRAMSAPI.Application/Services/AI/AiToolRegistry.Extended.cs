@@ -128,6 +128,43 @@ public partial class AiToolRegistry
                 ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
             })),
 
+        new("get_salary_calculation",
+            "Calculate live monthly payroll pro-ration (monthly base adjusted for daily wage overrides), job wages, bata, bonus, withdrawals, fines, unsettled dues, and net balance for a staff/driver/loader or entire crew.",
+            false, false, "financials", "View",
+            Schema(new()
+            {
+                ["userId"] = Prop("integer", "Optional staff/driver/loader user ID"),
+                ["staffName"] = Prop("string", "Optional staff/driver/loader name (omit for all staff summary)"),
+                ["year"] = Prop("integer", "Optional 4-digit year (defaults to current IST year)"),
+                ["month"] = Prop("integer", "Optional month 1-12 (defaults to current IST month)"),
+                ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
+            })),
+
+        new("get_expense_and_profit_calculation",
+            "Calculate live expense breakdown (fuel vs maintenance-linked vs general, by category/payment mode/vehicle) and, when reports permitted, cross-calculate revenue, collections, payroll payouts, and net operating profit.",
+            false, false, "expenses", "View",
+            Schema(new()
+            {
+                ["fromDate"] = Prop("string", "Optional YYYY-MM-DD start date"),
+                ["toDate"] = Prop("string", "Optional YYYY-MM-DD end date"),
+                ["vehicleNumber"] = Prop("string", "Optional vehicle registration number filter"),
+                ["query"] = Prop("string", "Optional keyword filter"),
+                ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
+            })),
+
+        new("get_maintenance_due_calculation",
+            "Calculate live maintenance schedule countdown (NextServiceReading minus vehicle CurrentKilometers -> km/hours remaining or OVERDUE) plus maintenance-linked expense totals.",
+            false, false, "maintenance", "View",
+            Schema(new()
+            {
+                ["vehicleNumber"] = Prop("string", "Optional vehicle registration number"),
+                ["vehicleId"] = Prop("integer", "Optional vehicle ID"),
+                ["query"] = Prop("string", "Optional vehicle/service filter"),
+                ["fromDate"] = Prop("string", "Optional YYYY-MM-DD"),
+                ["toDate"] = Prop("string", "Optional YYYY-MM-DD"),
+                ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
+            })),
+
         new("create_rate_card",
             "Propose creating a rate card for ANY ONE target scope (Vehicle Type, Vehicle, Implement Category/Master, or Implement Asset) or optional Vehicle + Implement pairing, with 1 or more unit rate lines (shows orange confirmation card before saving).",
             true, false, "rate_cards", "Create",
