@@ -70,8 +70,20 @@ public partial class AiWritePreviewService
             var isFuelKeyword = title.Contains("diesel", StringComparison.OrdinalIgnoreCase)
                                 || title.Contains("petrol", StringComparison.OrdinalIgnoreCase)
                                 || title.Contains("fuel", StringComparison.OrdinalIgnoreCase);
+            var isMaintKeyword = title.Contains("oil", StringComparison.OrdinalIgnoreCase)
+                                 || title.Contains("repair", StringComparison.OrdinalIgnoreCase)
+                                 || title.Contains("tyre", StringComparison.OrdinalIgnoreCase)
+                                 || title.Contains("tire", StringComparison.OrdinalIgnoreCase)
+                                 || title.Contains("puncture", StringComparison.OrdinalIgnoreCase)
+                                 || title.Contains("spare", StringComparison.OrdinalIgnoreCase)
+                                 || title.Contains("service", StringComparison.OrdinalIgnoreCase);
+            var isTollKeyword = title.Contains("toll", StringComparison.OrdinalIgnoreCase)
+                                || title.Contains("fastag", StringComparison.OrdinalIgnoreCase);
+
             resolvedCat = catItems.FirstOrDefault(c => title.Contains(c.CategoryName, StringComparison.OrdinalIgnoreCase))
                           ?? (isFuelKeyword ? catItems.FirstOrDefault(c => c.CategoryName.Contains("fuel", StringComparison.OrdinalIgnoreCase) || c.CategoryName.Contains("diesel", StringComparison.OrdinalIgnoreCase)) : null)
+                          ?? (isMaintKeyword ? catItems.FirstOrDefault(c => c.CategoryName.Contains("maint", StringComparison.OrdinalIgnoreCase) || c.CategoryName.Contains("repair", StringComparison.OrdinalIgnoreCase) || c.CategoryName.Contains("service", StringComparison.OrdinalIgnoreCase)) : null)
+                          ?? (isTollKeyword ? catItems.FirstOrDefault(c => c.CategoryName.Contains("toll", StringComparison.OrdinalIgnoreCase)) : null)
                           ?? catItems.FirstOrDefault();
         }
 

@@ -78,7 +78,10 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
             }));
         }
 
-        var query = AiSecurityHelper.TryGetString(arguments, "query");
+        var rawQuery = AiSecurityHelper.TryGetString(arguments, "query");
+        var query = string.Equals(tool.Name, "search_rate_cards", StringComparison.OrdinalIgnoreCase)
+            ? rawQuery
+            : NormalizePastedEntityQuery(rawQuery);
         var fromDate = AiSecurityHelper.TryGetDateOnly(arguments, "fromDate");
         var toDate = AiSecurityHelper.TryGetDateOnly(arguments, "toDate");
 
@@ -358,5 +361,18 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
         }
 
         return (true, JsonSerializer.Serialize(result.Data));
+    }
+
+    private static string? NormalizePastedEntityQuery(string? rawQuery)
+    {
+        if (string.IsNullOrWhiteSpace(rawQuery)) return rawQuery;
+        var trimmed = rawQuery.Trim();
+        var dashIdx = trimmed.IndexOf(" \u2014 ", StringComparison.Ordinal);
+        if (dashIdx <= 0) return trimmed;
+        var prefix = trimmed[..dashIdx].Trim();
+        var compact = new string(prefix.Where(char.IsLetterOrDigit).ToArray());
+        if (compact.Length is >= 4 and <= 20 && compact.Any(char.IsDigit) && !prefix.Contains(' '))
+            return prefix;
+        return trimmed;
     }
 }

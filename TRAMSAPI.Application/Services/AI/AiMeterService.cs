@@ -58,14 +58,14 @@ public class AiMeterService : IAiMeterService
         if (file.Length <= 0)
             return ServiceResult<AiMeterAnalyzeResponseDto>.BadRequest("Please upload a valid photo.");
 
-        // Read into memory buffer once for parallel/sequential Cloudinary + Python vision call (never stored as base64 in DB)
+        // Read into memory buffer once and execute Cloudinary upload + Python OCR in parallel (never stored as base64 in DB)
         using var ms = new MemoryStream();
         await file.Stream.CopyToAsync(ms, ct);
         var bytes = ms.ToArray();
 
-        ms.Position = 0;
-        var uploadRes = await _cloudinary.UploadAsync(
-            ms,
+        using var uploadStream = new MemoryStream(bytes, writable: false);
+        var uploadTask = _cloudinary.UploadAsync(
+            uploadStream,
             file.FileName,
             file.ContentType,
             bytes.LongLength,
@@ -74,26 +74,7 @@ public class AiMeterService : IAiMeterService
             isPrivate: true,
             cancellationToken: ct);
 
-        var assetKind = string.Equals(expectedKind, "expense_bill", StringComparison.OrdinalIgnoreCase)
-            ? AiMediaAssetKind.ExpenseBill
-            : AiMediaAssetKind.MeterPhoto;
-
-        var media = await _aiRepo.AddMediaAssetAsync(new AiMediaAsset
-        {
-            TenantId = tenantId,
-            UserId = userId,
-            ConversationId = conversationId,
-            AssetKind = assetKind,
-            StorageUrl = uploadRes.Url,
-            PublicId = uploadRes.PublicId,
-            FileName = file.FileName,
-            ContentType = file.ContentType,
-            FileSizeBytes = bytes.LongLength,
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddDays(_retentionDays)
-        }, ct);
-
-        var engineRes = await _engineClient.ExtractMeterAsync(new AiEngineMeterRequestDto
+        var extractTask = _engineClient.ExtractMeterAsync(new AiEngineMeterRequestDto
         {
             PreferredProvider = preferredProvider,
             ExpectedKind = expectedKind,
@@ -104,22 +85,13 @@ public class AiMeterService : IAiMeterService
             AllowFailover = true
         }, ct);
 
-        await _aiRepo.AddUsageLogAsync(new AiUsageLog
-        {
-            TenantId = tenantId,
-            UserId = userId,
-            ConversationId = conversationId,
-            Purpose = assetKind == AiMediaAssetKind.ExpenseBill ? AiTaskPurpose.DocumentOcr : AiTaskPurpose.MeterOcr,
-            ProviderKey = engineRes.Usage.ProviderKey,
-            ModelName = engineRes.Usage.ModelName,
-            PromptTokens = engineRes.Usage.PromptTokens,
-            CompletionTokens = engineRes.Usage.CompletionTokens,
-            TotalTokens = engineRes.Usage.TotalTokens,
-            EstimatedCostUsd = engineRes.Usage.EstimatedCostUsd,
-            LatencyMs = engineRes.Usage.LatencyMs,
-            Succeeded = true,
-            CreatedAt = DateTime.UtcNow
-        }, ct);
+        await Task.WhenAll(uploadTask, extractTask);
+        var uploadRes = uploadTask.Result;
+        var engineRes = extractTask.Result;
+
+        var assetKind = string.Equals(expectedKind, "expense_bill", StringComparison.OrdinalIgnoreCase)
+            ? AiMediaAssetKind.ExpenseBill
+            : AiMediaAssetKind.MeterPhoto;
 
         long? matchedVehicleId = null;
         string? matchedVehicleNumber = null;
@@ -131,16 +103,23 @@ public class AiMeterService : IAiMeterService
             var found = await _vehicleService.GetAllAsync(tenantId, new PaginationFilterDto
             {
                 TenantId = tenantId,
-                Search = lookupHint,
                 PageNumber = 1,
-                PageSize = 3
+                PageSize = 100
             });
-            var first = found.Data?.Items.FirstOrDefault();
-            if (first != null && found.Data!.Items.Count == 1)
+            var hintNorm = new string(lookupHint.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            var matchedVehicles = (found.Data?.Items ?? Array.Empty<DTOs.VehicleResponseDto>())
+                .Where(v =>
+                {
+                    var vn = new string(v.VehicleNumber.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+                    return string.Equals(vn, hintNorm, StringComparison.Ordinal)
+                           || (hintNorm.Length >= 4 && vn.Contains(hintNorm, StringComparison.Ordinal));
+                })
+                .ToList();
+            if (matchedVehicles.Count == 1)
             {
-                matchedVehicleId = first.VehicleId;
-                matchedVehicleNumber = first.VehicleNumber;
-                currentKm = first.CurrentKilometers;
+                matchedVehicleId = matchedVehicles[0].VehicleId;
+                matchedVehicleNumber = matchedVehicles[0].VehicleNumber;
+                currentKm = matchedVehicles[0].CurrentKilometers;
             }
         }
 
@@ -164,12 +143,47 @@ public class AiMeterService : IAiMeterService
             engineRes.FuelLiters,
             engineRes.PricePerLiter,
             engineRes.MaintenanceTypeHint,
+            engineRes.NextServiceReading,
             engineRes.DriverName,
             engineRes.LicenseNo,
             engineRes.LicenseExpiryDate,
             engineRes.LineItems
         });
-        await _aiRepo.UpdateMediaAssetExtractionAsync(media.MediaAssetId, extractionSummary, engineRes.InjectionDetected, ct);
+
+        // Persist media asset once with ExtractionJson already attached (saves an extra DB round-trip)
+        var media = await _aiRepo.AddMediaAssetAsync(new AiMediaAsset
+        {
+            TenantId = tenantId,
+            UserId = userId,
+            ConversationId = conversationId,
+            AssetKind = assetKind,
+            StorageUrl = uploadRes.Url,
+            PublicId = uploadRes.PublicId,
+            FileName = file.FileName,
+            ContentType = file.ContentType,
+            FileSizeBytes = bytes.LongLength,
+            ExtractionJson = extractionSummary.Length > 2000 ? extractionSummary[..2000] : extractionSummary,
+            InjectionDetected = engineRes.InjectionDetected,
+            CreatedAt = DateTime.UtcNow,
+            ExpiresAt = DateTime.UtcNow.AddDays(_retentionDays)
+        }, ct);
+
+        await _aiRepo.AddUsageLogAsync(new AiUsageLog
+        {
+            TenantId = tenantId,
+            UserId = userId,
+            ConversationId = conversationId,
+            Purpose = assetKind == AiMediaAssetKind.ExpenseBill ? AiTaskPurpose.DocumentOcr : AiTaskPurpose.MeterOcr,
+            ProviderKey = engineRes.Usage.ProviderKey,
+            ModelName = engineRes.Usage.ModelName,
+            PromptTokens = engineRes.Usage.PromptTokens,
+            CompletionTokens = engineRes.Usage.CompletionTokens,
+            TotalTokens = engineRes.Usage.TotalTokens,
+            EstimatedCostUsd = engineRes.Usage.EstimatedCostUsd,
+            LatencyMs = engineRes.Usage.LatencyMs,
+            Succeeded = true,
+            CreatedAt = DateTime.UtcNow
+        }, ct);
 
         return ServiceResult<AiMeterAnalyzeResponseDto>.Ok(new AiMeterAnalyzeResponseDto
         {

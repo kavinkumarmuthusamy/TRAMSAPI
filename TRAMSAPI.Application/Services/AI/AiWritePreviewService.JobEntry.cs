@@ -24,6 +24,7 @@ public partial class AiWritePreviewService
         var quantity = AiSecurityHelper.TryGetDecimal(args, "quantity");
         var ratePerUnit = AiSecurityHelper.TryGetDecimal(args, "ratePerUnit");
         var implementAssetId = AiSecurityHelper.TryGetLong(args, "implementAssetId");
+        var initialImplementAssetId = implementAssetId;
         var implementName = AiSecurityHelper.TryGetString(args, "implementName");
         var crewUserId = AiSecurityHelper.TryGetLong(args, "crewUserId");
         var crewName = AiSecurityHelper.TryGetString(args, "crewName");
@@ -73,7 +74,8 @@ public partial class AiWritePreviewService
             }, ct);
             var matches = custRes.Data?.Items ?? Array.Empty<CustomerDropdownDto>();
             if (matches.Count == 0)
-                return new AiWritePreviewOutcome(false, false, false, $"No active customer found matching '{customerName}'.", null, new());
+                return new AiWritePreviewOutcome(false, false, false,
+                    $"No active customer found matching '{customerName}'. Please add the client first (e.g., 'Add client {customerName} 9876543210').", null, new());
             if (matches.Count > 1)
             {
                 return new AiWritePreviewOutcome(false, false, true, "Multiple customers matched. Select the exact customer:", null,
@@ -150,6 +152,13 @@ public partial class AiWritePreviewService
                     return new AiWritePreviewOutcome(false, false, true, "Multiple implements matched. Select one:", null,
                         impMatches.Select(i => new AiClarificationOptionDto { Label = $"{i.ImplementCode} ({i.Name ?? i.ImplementationName})", Value = $"Use implementAssetId {i.ImplementAssetId}" }).ToList());
                 }
+                else
+                {
+                    return avail.Count > 0
+                        ? new AiWritePreviewOutcome(false, false, true, $"No compatible active implement matching '{implementName}' was found for {resolvedVehicleLabel}. Pick an available implement:", null,
+                            avail.Select(i => new AiClarificationOptionDto { Label = $"{i.ImplementCode} ({i.Name ?? i.ImplementationName})", Value = $"Use implementAssetId {i.ImplementAssetId}" }).ToList())
+                        : ValidationError($"No compatible active implement matching '{implementName}' was found for {resolvedVehicleLabel}.");
+                }
             }
             else if (avail.Count == 1)
             {
@@ -169,15 +178,30 @@ public partial class AiWritePreviewService
             implementAssetId = null;
         }
 
+        if (!initialImplementAssetId.HasValue && implementAssetId.HasValue)
+        {
+            var refreshedSetup = await _jobService.GetVehicleSetupAsync(permissions.TenantId, vehicleId.Value, implementAssetId, customerId, ct);
+            if (refreshedSetup.Success && refreshedSetup.Data != null)
+                setup = refreshedSetup.Data;
+        }
+
         if (!TryParseStrictEnum<UnitsType>(unitStr, UnitsType.Hours, out var unitType))
             return ValidationError("Invalid unit type. Use Hours, Days, Kilometers, Trip, Load, Acre, Ton, Bag, Feet, or Fixed.");
 
-        var matchingRate = setup.RateCards
+        if ((quantity == null || quantity.Value <= 0) &&
+            startReading.HasValue && endReading.HasValue && endReading.Value > startReading.Value &&
+            unitType is UnitsType.Hours or UnitsType.Kilometers)
+        {
+            quantity = endReading.Value - startReading.Value;
+        }
+
+        var unitMatchedRate = setup.RateCards
             .SelectMany(rc => rc.Items.Select(item => new { rc.RateCardId, item }))
-            .FirstOrDefault(x => x.item.UnitType == unitType)
-            ?? setup.RateCards
-                .SelectMany(rc => rc.Items.Select(item => new { rc.RateCardId, item }))
-                .FirstOrDefault();
+            .FirstOrDefault(x => x.item.UnitType == unitType);
+        var matchingRate = unitMatchedRate
+            ?? (string.IsNullOrWhiteSpace(unitStr)
+                ? setup.RateCards.SelectMany(rc => rc.Items.Select(item => new { rc.RateCardId, item })).FirstOrDefault()
+                : null);
 
         long? rateCardId = null;
         if (ratePerUnit.HasValue && ratePerUnit.Value < 0m)
@@ -195,11 +219,48 @@ public partial class AiWritePreviewService
             rateCardId = matchingRate.RateCardId;
         }
 
-        if (quantity == null || quantity.Value <= 0 || ratePerUnit == null || ratePerUnit.Value <= 0)
+        var targetDesc = string.IsNullOrWhiteSpace(resolvedImplementLabel)
+            ? resolvedVehicleLabel
+            : $"{resolvedVehicleLabel} + {resolvedImplementLabel}";
+
+        if (quantity == null || quantity.Value <= 0)
         {
+            var missingRateHint = (ratePerUnit == null || ratePerUnit.Value <= 0) && matchingRate == null
+                ? " No matching rate card was found, so also share the rate/amount per unit or add a rate card first."
+                : string.Empty;
             return new AiWritePreviewOutcome(false, false, true,
-                $"To create a job for {resolvedCustomerLabel} on {resolvedVehicleLabel}, specify the worked quantity (e.g. hours/days/trips) and rate per unit.",
+                $"To create a job for {resolvedCustomerLabel} on {targetDesc}, specify the worked quantity (e.g. 4 Hours, 1 Trip, 3 Acres).{missingRateHint}",
                 null, new());
+        }
+
+        if (ratePerUnit == null || ratePerUnit.Value <= 0)
+        {
+            var availRateUnits = setup.RateCards
+                .SelectMany(rc => rc.Items.Select(i => $"{i.UnitType}: ₹{i.UnitRate:N2}"))
+                .Distinct()
+                .ToList();
+            var rateReason = availRateUnits.Count > 0
+                ? $"{targetDesc} only has rate cards for [{string.Join(", ", availRateUnits)}], not {unitType}."
+                : $"No rate card is configured for {targetDesc} ({unitType}).";
+
+            var clarifyOpts = new List<AiClarificationOptionDto>();
+            if (permissions.HasPermission("rate_cards", "Create"))
+            {
+                var rcPrompt = string.IsNullOrWhiteSpace(resolvedImplementLabel)
+                    ? $"Add rate card {resolvedVehicleLabel} {unitType}"
+                    : $"Add rate card {resolvedVehicleLabel} {resolvedImplementLabel} {unitType}";
+                clarifyOpts.Add(new AiClarificationOptionDto
+                {
+                    Label = $"Add Rate Card first ({targetDesc} · {unitType})",
+                    Value = rcPrompt
+                });
+            }
+
+            return new AiWritePreviewOutcome(
+                false, false, true,
+                $"{rateReason} Before creating this job for {resolvedCustomerLabel} ({quantity.Value:0.##} {unitType}), please enter the rate/amount per {unitType} (e.g. 1500) OR add a Rate Card first:",
+                null,
+                clarifyOpts);
         }
 
         if (rateCardId.HasValue && matchingRate is { item: { IsMandatory: true, MinUnits: > 0 } } &&

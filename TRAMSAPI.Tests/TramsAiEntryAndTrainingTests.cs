@@ -1538,5 +1538,171 @@ public partial class TramsAiSecurityAndWorkflowTests
         Assert.True(allRes.Succeeded, allRes.OutputJson);
         Assert.Contains("\"TotalCount\":1", allRes.OutputJson);
         Assert.Contains("5KA001", allRes.OutputJson);
+
+        // 5. Pasted AI output labels ("TN36AZ5470 — Ashok Leyland (Lorry)") also resolve cleanly in search_vehicles
+        var pastedVehRes = await readExec.ExecuteReadToolAsync(perms!, "search_vehicles", new()
+        {
+            ["query"] = "TN36AZ5470 — Ashok Leyland (Lorry)"
+        });
+        Assert.True(pastedVehRes.Succeeded, pastedVehRes.OutputJson);
+        Assert.Contains("TN36AZ5470", pastedVehRes.OutputJson);
+    }
+
+    [Fact]
+    public async Task CreateJob_WithoutRateAndNoMatchingRateCard_PromptsForRateOrRateCardFirst()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var actions = await harness.Db.ActionMasters.IgnoreQueryFilters().ToDictionaryAsync(a => a.ActionName, a => a.ActionId, StringComparer.OrdinalIgnoreCase);
+        long permId = 99100;
+        foreach (var mk in new[] { "jobs", "rate_cards" })
+        {
+            var mid = menus.First(m => m.MenuKey == mk).MenuId;
+            foreach (var act in new[] { "View", "Create", "Edit" })
+            {
+                harness.Db.AccessPermissionMappings.Add(new AccessPermissionMapping
+                {
+                    AccessPermissionId = permId++,
+                    TenantId = 100,
+                    RoleId = 101,
+                    MenuId = mid,
+                    ActionId = actions[act],
+                    IsActive = true
+                });
+            }
+        }
+
+        harness.Db.Roles.Add(new Role { RoleId = 109, TenantId = 100, RoleName = "Customer", IsActive = true });
+        harness.Db.Users.Add(new User
+        {
+            UserId = 1099,
+            TenantId = 100,
+            Name = "Murugan Farm",
+            Email = "murugan@alpha.test",
+            PhoneNo = "9888888099",
+            PasswordHash = "x",
+            IsActive = true
+        });
+        harness.Db.UserRoleMappings.Add(new UserRoleMapping { UserRoleId = 1099, TenantId = 100, UserId = 1099, RoleId = 109, IsActive = true });
+
+        harness.Db.VehicleTypes.Add(new VehicleType { VehicleTypeId = 1002, TenantId = 100, VehicleCategoryId = 1001, TypeName = "Lorry", CreatedBy = 1001 });
+        harness.Db.VehicleBrands.Add(new VehicleBrand { VehicleBrandId = 1002, TenantId = 100, BrandName = "Ashok Leyland", CreatedBy = 1001 });
+        harness.Db.Vehicles.Add(new Vehicle
+        {
+            VehicleId = 1003,
+            TenantId = 100,
+            VehicleTypeId = 1002,
+            VehicleBrandId = 1002,
+            FuelTypeId = 1001,
+            VehicleNumber = "TN36AZ5470",
+            ModelName = "Ashok Leyland",
+            IsImplement = false,
+            CreatedBy = 1001
+        });
+        harness.Db.ImplementationMasters.Add(new ImplementationMaster
+        {
+            ImplementationMasterId = 1001,
+            TenantId = 100,
+            VehicleTypeId = 1001,
+            ImplementationName = "kalappai",
+            IsActive = true,
+            CreatedBy = 1001
+        });
+        harness.Db.ImplementAssets.Add(new ImplementAsset
+        {
+            ImplementAssetId = 1001,
+            TenantId = 100,
+            ImplementMasterId = 1001,
+            ImplementCode = "5KA001",
+            Name = "5 kalappai",
+            Status = Status.Active,
+            CreatedBy = 1001
+        });
+        harness.Db.Vehicles.Add(new Vehicle
+        {
+            VehicleId = 1002,
+            TenantId = 100,
+            VehicleTypeId = 1001,
+            VehicleBrandId = 1001,
+            FuelTypeId = 1001,
+            VehicleNumber = "TN36AB8461",
+            ModelName = "Swaraj Nova",
+            IsImplement = true,
+            CurrentKilometers = 1254,
+            CreatedBy = 1001
+        });
+        // Seed ONLY Hours rate card on Tractor; NONE on Lorry TN36AZ5470
+        harness.Db.RateCards.Add(new RateCard
+        {
+            RateCardId = 5101,
+            TenantId = 100,
+            RateCardName = "Tractor Hours Card",
+            VehicleTypeId = 1001,
+            ImplementAssetId = 1001,
+            IsActive = true,
+            CreatedBy = 1001,
+            Items = new List<RateCardItem>
+            {
+                new() { RateCardItemId = 5101, TenantId = 100, ChargeType = ChargeType.Base_Vehicle_Charge, UnitType = UnitsType.Hours, UnitRate = 1000m, IsMandatory = true }
+            }
+        });
+        await harness.Db.SaveChangesAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var perms = await harness.GetService<IAiPermissionChecker>().GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+        var previewSvc = harness.GetService<IAiWritePreviewService>();
+
+        // 1. Lorry TN36AZ5470 has NO rate card and user did not specify rate -> MUST ask for trip rate or Rate Card first
+        var missingRateRes = await previewSvc.PrepareWriteProposalAsync(perms!, 1, "create_job", new()
+        {
+            ["customerName"] = "Murugan",
+            ["vehicleNumber"] = "TN36AZ5470",
+            ["unitType"] = "Trip",
+            ["quantity"] = 1m
+        });
+        Assert.False(missingRateRes.Succeeded);
+        Assert.True(missingRateRes.NeedsClarification);
+        Assert.Contains("No rate card is configured for TN36AZ5470", missingRateRes.ErrorMessage);
+        Assert.Contains("enter the rate/amount per Trip", missingRateRes.ErrorMessage);
+        Assert.Contains(missingRateRes.ClarificationOptions, o => o.Label.Contains("Add Rate Card"));
+
+        // 2. Tractor with unknown implement name MUST not silently attach a different active implement
+        var badImpRes = await previewSvc.PrepareWriteProposalAsync(perms!, 1, "create_job", new()
+        {
+            ["customerName"] = "Murugan",
+            ["vehicleNumber"] = "TN36AB8461",
+            ["implementName"] = "UnknownRotavator",
+            ["unitType"] = "Hours",
+            ["quantity"] = 2m
+        });
+        Assert.False(badImpRes.Succeeded);
+        Assert.Contains("UnknownRotavator", badImpRes.ErrorMessage);
+
+        // 3. Tractor with Hours rate card CANNOT silently apply Hours ₹1,000 when user requests Trip without Trip rate
+        var wrongUnitRes = await previewSvc.PrepareWriteProposalAsync(perms!, 1, "create_job", new()
+        {
+            ["customerName"] = "Murugan",
+            ["vehicleNumber"] = "TN36AB8461",
+            ["implementName"] = "5KA001",
+            ["unitType"] = "Trip",
+            ["quantity"] = 1m
+        });
+        Assert.False(wrongUnitRes.Succeeded);
+        Assert.True(wrongUnitRes.NeedsClarification);
+        Assert.Contains("only has rate cards for [Hours:", wrongUnitRes.ErrorMessage);
+
+        // 4. Explicit trip rate supplied by user succeeds cleanly
+        var explicitOk = await previewSvc.PrepareWriteProposalAsync(perms!, 1, "create_job", new()
+        {
+            ["customerName"] = "Murugan",
+            ["vehicleNumber"] = "TN36AZ5470",
+            ["unitType"] = "Trip",
+            ["quantity"] = 1m,
+            ["ratePerUnit"] = 1500m
+        });
+        Assert.True(explicitOk.Succeeded, explicitOk.ErrorMessage);
+        Assert.Contains(explicitOk.Proposal!.Changes, c => c.Field == "Billing" && c.After!.Contains("1,500"));
     }
 }
