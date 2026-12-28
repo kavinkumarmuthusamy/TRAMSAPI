@@ -46,11 +46,13 @@ public partial class AiToolRegistry
             }, "masterType")),
 
         new("search_rate_cards",
-            "Search multi-unit rental rate cards and billing schedules.",
+            "Search multi-unit rental rate cards and billing schedules, or check which rate cards match a specific vehicle or vehicle type.",
             false, false, "rate_cards", "View",
             Schema(new()
             {
-                ["query"] = Prop("string", "Optional rate card, vehicle, or customer name"),
+                ["query"] = Prop("string", "Optional rate card name, vehicle number, vehicle type (e.g. Lorry, Tractor), implement, or customer name"),
+                ["vehicleNumber"] = Prop("string", "Optional vehicle registration number to find rate cards matching that exact vehicle or its vehicle type"),
+                ["vehicleId"] = Prop("integer", "Optional vehicle ID to filter rate cards applicable to that vehicle"),
                 ["tenantId"] = Prop("integer", "Optional target tenant ID (Developer only)")
             })),
 

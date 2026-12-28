@@ -1385,4 +1385,158 @@ public partial class TramsAiSecurityAndWorkflowTests
         Assert.True(await harness.Db.Expenses.AnyAsync(e =>
             e.TenantId == 100 && e.Title == "Full Diesel Tank" && e.Amount == 2850m && e.PaymentMode == "UPI"));
     }
+
+    [Fact]
+    public async Task SearchRateCards_ByVehicle_MatchesOnlyApplicableCardsAndExplainsNoMatch()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+
+        var menus = await harness.Db.MenuMasters.IgnoreQueryFilters().ToListAsync();
+        var actions = await harness.Db.ActionMasters.IgnoreQueryFilters().ToDictionaryAsync(a => a.ActionName, a => a.ActionId, StringComparer.OrdinalIgnoreCase);
+        var rateMenuId = menus.First(m => m.MenuKey == "rate_cards").MenuId;
+        harness.Db.AccessPermissionMappings.Add(new AccessPermissionMapping
+        {
+            AccessPermissionId = 98501,
+            TenantId = 100,
+            RoleId = 101,
+            MenuId = rateMenuId,
+            ActionId = actions["View"],
+            IsActive = true
+        });
+
+        // Seed Tractor (TN36AB8461, IsImplement=true) + Lorry (TN36AZ5470, IsImplement=false) + Tractor Rate Card ONLY
+        harness.Db.VehicleTypes.Add(new VehicleType
+        {
+            VehicleTypeId = 1002,
+            TenantId = 100,
+            VehicleCategoryId = 1001,
+            TypeName = "Lorry",
+            CreatedBy = 1001
+        });
+        harness.Db.VehicleBrands.Add(new VehicleBrand
+        {
+            VehicleBrandId = 1002,
+            TenantId = 100,
+            BrandName = "Ashok Leyland",
+            CreatedBy = 1001
+        });
+        harness.Db.Vehicles.AddRange(
+            new Vehicle
+            {
+                VehicleId = 1002,
+                TenantId = 100,
+                VehicleTypeId = 1001, // Tractor
+                VehicleBrandId = 1001,
+                FuelTypeId = 1001,
+                VehicleNumber = "TN36AB8461",
+                ModelName = "Swaraj Nova",
+                IsImplement = true,
+                CurrentKilometers = 1254,
+                CreatedBy = 1001
+            },
+            new Vehicle
+            {
+                VehicleId = 1003,
+                TenantId = 100,
+                VehicleTypeId = 1002, // Lorry
+                VehicleBrandId = 1002,
+                FuelTypeId = 1001,
+                VehicleNumber = "TN36AZ5470",
+                ModelName = "Ashok Leyland",
+                IsImplement = false,
+                CurrentKilometers = 0,
+                CreatedBy = 1001
+            }
+        );
+        harness.Db.ImplementationMasters.Add(new ImplementationMaster
+        {
+            ImplementationMasterId = 1001,
+            TenantId = 100,
+            VehicleTypeId = 1001,
+            ImplementationName = "kalappai",
+            IsActive = true,
+            CreatedBy = 1001
+        });
+        harness.Db.ImplementAssets.Add(new ImplementAsset
+        {
+            ImplementAssetId = 1001,
+            TenantId = 100,
+            ImplementMasterId = 1001,
+            ImplementCode = "5KA001",
+            Name = "5 kalappai",
+            Status = Status.Active,
+            CreatedBy = 1001
+        });
+        harness.Db.RateCards.Add(new RateCard
+        {
+            RateCardId = 5001,
+            TenantId = 100,
+            RateCardName = "Tractor · 5KA001 — 5 kalappai (Hours)",
+            VehicleTypeId = 1001, // Tractor
+            ImplementAssetId = 1001,
+            IsActive = true,
+            CreatedBy = 1001,
+            Items = new List<RateCardItem>
+            {
+                new()
+                {
+                    RateCardItemId = 5001,
+                    TenantId = 100,
+                    ChargeType = ChargeType.Base_Vehicle_Charge,
+                    UnitType = UnitsType.Hours,
+                    UnitRate = 1000m,
+                    IsMandatory = true
+                }
+            }
+        });
+        await harness.Db.SaveChangesAsync();
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var perms = await harness.GetService<IAiPermissionChecker>().GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+        var readExec = harness.GetService<IAiReadToolExecutor>();
+
+        // 1. Lorry TN36AZ5470 must NOT falsely match Tractor rate card
+        var lorryRes = await readExec.ExecuteReadToolAsync(perms!, "search_rate_cards", new()
+        {
+            ["vehicleNumber"] = "TN36AZ5470",
+            ["query"] = "TN36AZ5470"
+        });
+        Assert.True(lorryRes.Succeeded, lorryRes.OutputJson);
+        Assert.Contains("\"TotalCount\":0", lorryRes.OutputJson);
+        Assert.Contains("No rate card matched vehicle TN36AZ5470", lorryRes.OutputJson);
+        Assert.Contains("Lorry", lorryRes.OutputJson);
+
+        // 2. Even free-text LLM query mentioning "TN36AZ5470 — Ashok Leyland (Lorry)" detects TN36AZ5470 and returns 0 match (not Tractor card!)
+        var freeQueryRes = await readExec.ExecuteReadToolAsync(perms!, "search_rate_cards", new()
+        {
+            ["query"] = "TN36AZ5470 — Ashok Leyland (Lorry)"
+        });
+        Assert.True(freeQueryRes.Succeeded, freeQueryRes.OutputJson);
+        Assert.Contains("\"TotalCount\":0", freeQueryRes.OutputJson);
+        Assert.Contains("No rate card matched vehicle TN36AZ5470", freeQueryRes.OutputJson);
+
+        // 3. Tractor TN36AB8461 DOES match the Tractor · 5KA001 rate card via VehicleTypeId
+        var tractorRes = await readExec.ExecuteReadToolAsync(perms!, "search_rate_cards", new()
+        {
+            ["vehicleNumber"] = "TN36AB8461"
+        });
+        Assert.True(tractorRes.Succeeded, tractorRes.OutputJson);
+        Assert.Contains("\"TotalCount\":1", tractorRes.OutputJson);
+        Assert.Contains("Tractor", tractorRes.OutputJson);
+        Assert.Contains("5KA001", tractorRes.OutputJson);
+
+        // 4. Generic "Lorry" query returns 0 match; empty {} returns all tenant rate cards
+        var typeRes = await readExec.ExecuteReadToolAsync(perms!, "search_rate_cards", new()
+        {
+            ["query"] = "Lorry"
+        });
+        Assert.True(typeRes.Succeeded, typeRes.OutputJson);
+        Assert.Contains("\"TotalCount\":0", typeRes.OutputJson);
+
+        var allRes = await readExec.ExecuteReadToolAsync(perms!, "search_rate_cards", new());
+        Assert.True(allRes.Succeeded, allRes.OutputJson);
+        Assert.Contains("\"TotalCount\":1", allRes.OutputJson);
+        Assert.Contains("5KA001", allRes.OutputJson);
+    }
 }

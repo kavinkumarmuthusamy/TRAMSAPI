@@ -138,17 +138,7 @@ public partial class AiReadToolExecutor
             }
 
             case "search_rate_cards":
-            {
-                var rateService = _serviceProvider.GetRequiredService<IRateCardService>();
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
-                    rateService.GetAllAsync(tid, new RateCardFilterDto
-                    {
-                        TenantId = tid,
-                        Search = query,
-                        PageNumber = 1,
-                        PageSize = 20
-                    }, ct), ct);
-            }
+                return await ExecuteSearchRateCardsAsync(permissions, arguments, query, ct);
 
             case "search_waiting_charges":
             {
