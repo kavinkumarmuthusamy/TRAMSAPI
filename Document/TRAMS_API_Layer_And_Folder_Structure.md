@@ -1,8 +1,12 @@
 # TRAMS — API Layers, Folder Structure & Solution Architecture
 
-**Document Version:** 2.0 (Updated `2026-12-23`)  
-**Scope:** Complete Clean Architecture layer graph, project dependencies, and verified module folder layout (`< 20 KB` source convention) across **`TRAMSAPI`** (`.NET 10.0`) and **`TRAMSUI`** (`React 18 + TypeScript + Vite`).  
-**Companion Reference:** See [TRAMS_API_Module_Reference.md](TRAMS_API_Module_Reference.md) for runtime DI wiring, middleware sequence diagram, cross-layer contracts, full 10-module file mapping, and the new-module checklist.
+**Document Version:** 3.0 (Updated `2026-12-28`)  
+**Scope:** Complete Clean Architecture layer graph, project dependencies, and verified module folder layout (`<= 20 KB` source convention) across **`TRAMSAPI`** (`.NET 10.0`), **`TRAMSAI`** (`Python FastAPI`), and **`TRAMSUI`** (`React 18 + TypeScript + Vite`).  
+**Companion References:**
+- [AIDOCUMENT.md](AIDOCUMENT.md) — Complete TRAMS AI System Architecture, Token-Saving Strategy & Write Safety Guide (`v3.0`)
+- [TRAMS_API_Module_Reference.md](TRAMS_API_Module_Reference.md) — Runtime DI wiring, middleware sequence diagram, cross-layer contracts & module file mapping
+
+![TRAMS Total System Architecture](./images/trams-total-system-architecture.jpg)
 
 ---
 
@@ -142,7 +146,7 @@ TRAMSAPI/
 │   │   ├── Common/Services/                      # ICurrentUser, ICloudinaryService, ITranslationService, ITramsEventBus / IBackgroundWriteQueue
 │   │   ├── Auth/, TenantRegistration/, Identity/, AccessControl/, Menu/
 │   │   ├── VehicleMaster/, Implements/, Maintenance/, Expenses/, Operations/, Financials/, System/
-│   └── Services/                                 # 41 files across 11 module subfolders (namespace TRAMSAPI.Application.Services)
+│   └── Services/                                 # 73 files across 12 module subfolders (namespace TRAMSAPI.Application.Services)
 │       ├── Common/                               # BaseService.cs, MediaUploadHelper.cs
 │       ├── Auth/                                 # AuthService.cs, AuthService.PasswordRecovery.cs, TenantRegistrationService.cs
 │       ├── Identity/                             # TenantService.cs, UserService.cs, RoleVisibilityHelper.cs, RoleService.cs, UserRoleService.cs, DriverService.cs
@@ -153,7 +157,8 @@ TRAMSAPI/
 │       ├── Expenses/                             # ExpenseCategoryService.cs, ExpenseService.cs
 │       ├── Operations/                           # RateCardService.cs, JobService.cs, JobService.Commands.cs, JobService.LogValidation.cs, JobService.LogAssetValidation.cs, JobService.LogItems.cs, AdditionalJobService.cs, JobPaymentService.cs
 │       ├── Financials/                           # AccountNumberService.cs, AmountTallyService.cs, SalaryConfigService.cs, SalaryRuleResolver.cs, ReportService.cs
-│       └── System/                               # SystemLogService.cs
+│       ├── System/                               # SystemLogService.cs
+│       └── AI/                                   # 32 files: AiChatService*, AiMeterService.cs, AiPermissionChecker.cs, AiSecurityHelper.cs, AiFeedbackUsageService.cs, AiToolRegistry*, AiReadToolExecutor*, AiWritePreviewService*, AiWriteConfirmationService*
 │
 ├── TRAMSAPI.Infrastructure/                      # [Layer 3] EF Core, PostgreSQL, Repositories & External Adapters
 │   ├── DependencyInjection.cs                    # AddInfrastructureServices() + NpgsqlDataSource pooling
@@ -174,9 +179,12 @@ TRAMSAPI/
 │   │   ├── Expenses/                             # ExpenseCategoryRepository.cs, ExpenseRepository.cs
 │   │   ├── Operations/                           # OperationsRepository.cs (+ JobQueries, JobLogProjection, JobConflicts, JobCommands, AdditionalAndPayments, CustomerAndCrewLookups, ReferenceLookups)
 │   │   ├── Financials/                           # FinancialRepository.cs (+ Salaries, FinancialReports, OperationsReports)
-│   │   └── System/                               # SystemLogRepository.cs
-│   └── Services/                                 # Infrastructure adapters & background event bus
+│   │   ├── System/                               # SystemLogRepository.cs
+│   │   └── AI/                                   # AiRepository.cs, AiRepository.Concurrency.cs, AiRepository.UnifiedReports*.cs
+│   └── Services/                                 # Infrastructure adapters, AI HTTP client & background event bus
 │       ├── AccountNumberProtector.cs             # AES-GCM (enc:v1:) encryption + last-4 masking
+│       ├── AiEngineClient.cs                     # Authenticated internal HTTP client -> TRAMSAI FastAPI
+│       ├── AiKeepAliveMonitorService.cs          # Periodic wakeup telemetry & health tracking
 │       ├── BackgroundWriteService.cs             # Bounded Channel (4096) ITramsEventBus / IBackgroundWriteQueue
 │       ├── CloudinaryService.cs                  # Public/private folder uploads & 10-min signed URLs
 │       ├── DatabaseWarmupService.cs              # DB startup warmup & periodic keep-alive ping
@@ -191,12 +199,16 @@ TRAMSAPI/
 │   │   ├── ApiControllerBase.cs                  # TenantId resolution + ServiceResult -> IActionResult
 │   │   ├── CurrentUser.cs                        # Implements ICurrentUser from JWT + X-Tenant-Id
 │   │   └── OpenedUploadScope.cs                  # Tracks disposable multipart streams cleanly per request
-│   ├── HostedServices/BackgroundWorkers.cs       # BackgroundAuditHostedService + DatabaseWarmupHostedService
+│   ├── HostedServices/
+│   │   ├── BackgroundWorkers.cs                  # BackgroundAuditHostedService + DatabaseWarmupHostedService
+│   │   ├── AiKeepAliveHostedService.cs           # Periodic 14-min keep-alive ping for TRAMSAI cold-start prevention
+│   │   └── AiRetentionHostedService.cs           # Configurable chat & audit retention cleanup
 │   ├── Middleware/
 │   │   ├── GlobalExceptionMiddleware.cs          # Exception capture -> async ITramsEventBus ErrorLog + ApiResponse.Fail
 │   │   └── ActiveAccountValidationMiddleware.cs  # Rejects deactivated/deleted users/tenants (60s cache)
 │   ├── Serialization/DateFormatSupport.cs        # DateOnlyModelBinderProvider & DateOnlyModelBinder
-│   └── Controllers/                              # 36 REST Controllers grouped into 10 module subfolders
+│   └── Controllers/                              # 37 REST Controllers grouped into 11 module subfolders
+│       ├── AI/                                   # AiController (19 endpoints: chat, confirm/cancel/revise, OCR, usage, audits)
 │       ├── Auth/                                 # AuthController, TenantRegistrationController
 │       ├── Identity/                             # TenantsController, UsersController, RolesController, UserRolesController, DriversController
 │       ├── AccessControl/                        # MenuController, ActionsController, MenuActionsController, AccessPermissionsController
@@ -208,27 +220,28 @@ TRAMSAPI/
 │       ├── Financials/                           # AccountNumbersController, SalaryConfigsController, AmountTalliesController, ReportsController
 │       └── System/                               # DataAuditsController, ErrorLogsController, LoginHistoriesController, TablesController, TranslationController, UploadsController
 │
-└── TRAMSAPI.OCR/                                 # Reserved scaffolding project folders (Abstractions, Models, Options, Prompts)
+└── TRAMSAPI.Tests/                               # xUnit integration & security suite (TramsAiSecurityAndWorkflowTests*, TramsAiEntryAndTrainingTests)
 ```
 
-### 2.2 Frontend SPA (`TRAMSUI/`)
+### 2.2 Frontend SPA (`TRAMSUI/`) & AI Microservice (`TRAMSAI/`)
 
 ```text
 TRAMSUI/
 ├── vercel.json                                   # SPA rewrite rule -> /index.html
 ├── vite.config.ts                                # Dev/Preview /api proxy + @ alias -> ./src
 ├── package.json                                  # React 18, Vite 5, Axios, Zustand, Motion, Tailwind CSS
+├── docs/                                         # TRAMS_UI_DOCUMENTATION.md + docs/images/*.jpg
 └── src/
     ├── main.tsx                                  # Initializes errorLogger.initGlobalHandlers() & mounts <App />
     ├── App.tsx                                   # ErrorBoundary -> MotionConfig -> BrowserRouter -> AppRoutes
     ├── constants/index.ts                        # ROUTES, storage keys, API_BASE_URL, IS_NGROK_API
-    ├── types/index.ts                            # TypeScript DTOs & Enums mirroring TRAMSAPI DTOs
-    ├── services/                                 # api.ts, auth.service.ts, crud.service.ts, modules.service.ts, translation.service.ts, errorLogger.service.ts
+    ├── types/index.ts                            # TypeScript DTOs & Enums mirroring TRAMSAPI DTOs (+ AI DTOs)
+    ├── services/                                 # api.ts, auth.service.ts, crud.service.ts, modules.service.ts, ai.service.ts, translation.service.ts, errorLogger.service.ts
     ├── store/                                    # authStore.ts, cacheStore.ts, preferencesStore.ts, toastStore.ts
-    ├── hooks/                                    # useAuth, usePaginatedResource, useTranslation, useVoiceInput
+    ├── hooks/                                    # useAuth, usePaginatedResource, useTranslation, useVoiceInput, usePermissions, useCreateDraft
     ├── routes/, layouts/                         # AppRoutes, ProtectedRoute, RoleBasedRoute; AuthLayout, DashboardLayout, DriverLayout
-    ├── components/                               # ui/, common/ (CrudPanel, DataTable, Navbar, ...), feedback/
-    ├── features/                                 # 13 domain modules (auth, dashboard, organizations, vehicles, implements, drivers, jobs, maintenance, expenses, financials, reports, audit-logs, settings)
+    ├── components/                               # ui/, common/ (CrudPanel, DataTable, Navbar, RecordDetailModal, ThemeSelectorPanel, ...), feedback/
+    ├── features/                                 # 14 domain modules (ai + auth, dashboard, organizations, vehicles, implements, drivers, jobs, maintenance, expenses, financials, reports, audit-logs, settings)
     ├── i18n/translations.ts                      # Static UI dictionary (en, ta, hi)
-    └── utils/                                    # index.ts, translateNode.tsx
+    └── utils/                                    # index.ts, translateNode.tsx, draftStorage.ts, exportCsv.ts
 ```

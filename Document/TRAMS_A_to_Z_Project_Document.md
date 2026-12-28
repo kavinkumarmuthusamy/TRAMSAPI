@@ -1,11 +1,16 @@
 # TRAMS — Transport & Machinery Asset Management System
 ## A-to-Z Project, Architecture, API/UI Workflows, Database Schema & Roadmap (v2.2)
 
-**Document Version:** 2.2 (Updated `2026-12-23`)  
+**Document Version:** 3.0 (Updated `2026-12-28`)  
 **Product Name:** TRAMS (*NavShift Enterprise Fleet & Machinery OS*)  
 **Target Audience:** Project Managers, Engineering Leads, Product Owners, Backend/Frontend Engineers, QA, DevOps & Stakeholders  
-**Repository Modules:** `TRAMSAPI` (`.NET 10.0` Clean Architecture Web API) & `TRAMSUI` (`React 18 + TypeScript + Vite` SPA)  
-**Database Engine:** PostgreSQL (`trams` schema — **36 Domain Tables** `tb_trams_*`, **13 Integer-Backed Enums**, **20 EF Core Migrations**)
+**Repository Modules:** `TRAMSAPI` (`.NET 10.0` Clean Architecture Web API) · `TRAMSAI` (`Python FastAPI` AI Microservice) · `TRAMSUI` (`React 18 + TypeScript + Vite` SPA)  
+**Database Engine:** PostgreSQL (`trams` schema — **36+ Domain & AI Tables** `tb_trams_*` / `tb_trans_ai_*`, **13 Integer-Backed Enums**)  
+**Companion Architecture & AI Diagrams:** See [AIDOCUMENT.md](AIDOCUMENT.md), [TRAMS_API_Layer_And_Folder_Structure.md](TRAMS_API_Layer_And_Folder_Structure.md), [TRAMS_API_Module_Reference.md](TRAMS_API_Module_Reference.md), and [TRAMS_AI_ENTRY_PLAYBOOK.md](TRAMS_AI_ENTRY_PLAYBOOK.md).
+
+![TRAMS Total System Architecture](./images/trams-total-system-architecture.jpg)
+
+![TRAMSUI Responsive Layout & Global AI Drawer Architecture](./images/trams-ui-responsive-architecture.jpg)
 
 ---
 

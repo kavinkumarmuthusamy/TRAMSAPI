@@ -1,7 +1,8 @@
 # TRAMS — Runtime Wiring, Cross-Layer Contracts & Module Reference
 
-**Document Version:** 2.0 (Updated `2026-12-23`)  
-**Parent Architecture Doc:** [TRAMS_API_Layer_And_Folder_Structure.md](TRAMS_API_Layer_And_Folder_Structure.md)
+**Document Version:** 3.0 (Updated `2026-12-28`)  
+**Parent Architecture Doc:** [TRAMS_API_Layer_And_Folder_Structure.md](TRAMS_API_Layer_And_Folder_Structure.md)  
+**AI System & Training Docs:** [AIDOCUMENT.md](AIDOCUMENT.md) & [TRAMS_AI_ENTRY_PLAYBOOK.md](TRAMS_AI_ENTRY_PLAYBOOK.md)
 
 ---
 
@@ -76,6 +77,8 @@ sequenceDiagram
 
 Every domain module aligns cleanly across Domain, Application, Infrastructure, Web, and Frontend folders (every `.cs` source file `< 20 KB`):
 
+![TRAMS AI — Parallel Hybrid OCR, Validations & Write Safety Pipeline](./images/trams-write-safety-meter-ocr.jpg)
+
 | Domain Module | Domain (`Entities`) | Application (`DTOs`, `Interfaces`, `Services/<Module>`) | Infrastructure (`Repositories/<Module>`, `Services`, `Seeds`) | Web (`Controllers/<Module>`) | Frontend (`TRAMSUI`) |
 |---|---|---|---|---|---|
 | **Auth & Onboarding** | `TenantMaster`, `User`, `UserOtpVerification`, `UserLoginHistory` | `DTOs/Auth/*`, `DTOs/TenantRegistration/*`, `Interfaces/Auth/*`, `Interfaces/TenantRegistration/*`, `Services/Auth/AuthService*.cs`, `TenantRegistrationService.cs` | `Repositories/Auth/AuthRepository.cs`, `TenantRegistrationRepository.cs`, `JwtTokenGenerator`, `EmailNotificationService` | `Controllers/Auth/AuthController.cs`, `TenantRegistrationController.cs` | `auth.service.ts`, `authStore.ts`, `LoginPage`, `RegisterPage`, `ForgotPasswordPage` |
@@ -88,6 +91,7 @@ Every domain module aligns cleanly across Domain, Application, Infrastructure, W
 | **Operations & Billing** | `RateCard`, `RateCardItem`, `Job`, `JobVehicleLog`, `JobBillingItem`, `JobCrewAssignment`, `AdditionalJob`, `JobPayment` | `DTOs/Operations/{RateCard,Job,AdditionalJob,JobPayment}Dtos.cs`, `Interfaces/Operations/IOperationsModule.cs`, `Services/Operations/{RateCard,AdditionalJob,JobPayment}Service.cs`, `JobService*.cs` | `Repositories/Operations/OperationsRepository*.cs` (8 partials w/ `NpgsqlBatch` projections & conflict/command splits) | `Controllers/Operations/{RateCards,Jobs,AdditionalJobs,JobPayments}Controller.cs` | `rateCardsService`, `jobsService`, `additionalJobsService`, `jobPaymentsService`, `JobsPage` |
 | **Financials & Reports** | `AccountNumber`, `SalaryConfig`, `AmountTally` | `DTOs/Financials/*`, `Interfaces/Financials/IFinancialModule.cs`, `Services/Financials/{AccountNumber,AmountTally,SalaryConfig,Report}Service.cs`, `SalaryRuleResolver.cs` | `Repositories/Financials/FinancialRepository*.cs` (4 partials), `AccountNumberProtector`, `IfscLookupService` | `Controllers/Financials/{AccountNumbers,SalaryConfigs,AmountTallies,Reports}Controller.cs` | `accountNumbersService`, `salaryConfigsService`, `amountTalliesService`, `reportsService`, `FinancialsPage`, `ReportsPage`, `DashboardPage` |
 | **System, Audits, Media & i18n** | `TableList`, `DataAudit`, `ErrorLog` | `DTOs/System/*`, `DTOs/Uploads/*`, `Interfaces/System/*`, `Interfaces/Common/Services/*`, `Services/System/SystemLogService.cs` | `Repositories/System/SystemLogRepository.cs`, `CloudinaryService`, `TranslationService`, `BackgroundWriteService`, `TableListSeedData` | `Controllers/System/{DataAudits,ErrorLogs,LoginHistories,Tables,Translation,Uploads}Controller.cs` | `systemLogsService`, `errorLogger.service.ts`, `translation.service.ts`, `AuditLogsPage` |
+| **TRAMS AI Assistant & OCR** | `AiConversation`, `AiMessage`, `AiActionProposal`, `AiFeedback`, `AiUsageLog`, `AiAuditLog`, `AiMediaAsset` | `DTOs/AI/*`, `Interfaces/AI/*`, `Services/AI/*` (`AiChatService*`, `AiToolRegistry*`, `AiReadToolExecutor*`, `AiWritePreviewService*`, `AiWriteConfirmationService*`, `AiMeterService`, `AiFeedbackUsageService`) | `Repositories/AI/AiRepository*.cs`, `AiEngineClient.cs` -> `TRAMSAI` FastAPI | `Controllers/AI/AiController.cs` (`19` endpoints), `AiKeepAliveHostedService`, `AiRetentionHostedService` | `ai.service.ts`, `AiQuickDrawer`, `AiAssistantPage`, `AiProposalCard`, `AiMeterPhotoModal`, `AiVoiceOverlay`, `AiUsageAndGovernanceTab` |
 
 ---
 
