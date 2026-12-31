@@ -96,6 +96,29 @@ public class AiEngineClient : IAiEngineClient
         return body ?? throw new BadGatewayException("Empty meter extraction response from TRAMSAI.");
     }
 
+    public async Task<AiEngineAssetEnrichResponseDto> EnrichAssetAsync(
+        AiEngineAssetEnrichRequestDto request,
+        CancellationToken ct = default)
+    {
+        using var resp = await SendWithWakeRetryAsync(() =>
+        {
+            var req = CreateRequest(HttpMethod.Post, "/api/v1/assets/enrich");
+            req.Content = JsonContent.Create(request);
+            return req;
+        }, ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403)
+                throw new BadGatewayException("TRAMSAI auth failed (HTTP 401): verify AiSettings:InternalApiKey matches TRAMSAI_INTERNAL_KEY.");
+            throw new BadGatewayException(errDetail ?? $"AI asset enrichment failed with status {(int)resp.StatusCode}.");
+        }
+
+        var body = await resp.Content.ReadFromJsonAsync<AiEngineAssetEnrichResponseDto>(cancellationToken: ct);
+        return body ?? throw new BadGatewayException("Empty asset enrichment response from TRAMSAI.");
+    }
+
     private async Task<HttpResponseMessage> SendWithWakeRetryAsync(
         Func<HttpRequestMessage> buildRequest,
         CancellationToken ct)

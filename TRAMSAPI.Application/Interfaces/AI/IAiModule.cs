@@ -58,6 +58,7 @@ public interface IAiEngineClient
     Task<IReadOnlyList<AiProviderInfoDto>> GetProvidersAsync(CancellationToken ct = default);
     Task<AiEngineChatTurnResponseDto> RunChatTurnAsync(AiEngineChatTurnRequestDto request, CancellationToken ct = default);
     Task<AiEngineMeterResponseDto> ExtractMeterAsync(AiEngineMeterRequestDto request, CancellationToken ct = default);
+    Task<AiEngineAssetEnrichResponseDto> EnrichAssetAsync(AiEngineAssetEnrichRequestDto request, CancellationToken ct = default);
     Task<AiKeepAliveStatusDto> CheckHealthAndWakeAsync(bool probeProvider = false, CancellationToken ct = default);
 }
 
@@ -199,6 +200,19 @@ public interface IAiMeterService
         long? conversationId,
         CancellationToken ct = default);
 
+    Task<ServiceResult<AiMeterAnalyzeResponseDto>> AnalyzeMetersAsync(
+        long tenantId,
+        long userId,
+        bool isSystemUser,
+        IReadOnlyList<string> jwtRoles,
+        IReadOnlyList<FileUploadInput> files,
+        string expectedKind,
+        string? vehicleHint,
+        string? preferredProvider,
+        string language,
+        long? conversationId,
+        CancellationToken ct = default);
+
     Task<ServiceResult<AiActionProposalDto>> PrepareSavePreviewAsync(
         long tenantId,
         long userId,
@@ -216,4 +230,15 @@ public interface IAiFeedbackUsageService
     Task<ServiceResult<IReadOnlyList<AiFeedbackDto>>> ListFeedbackAsync(long tenantId, CancellationToken ct = default);
     Task<ServiceResult<AiUsageReportDto>> GetUsageReportAsync(long tenantId, int days, CancellationToken ct = default);
     Task<ServiceResult<IReadOnlyList<AiAuditLogDto>>> GetAuditLogsAsync(long tenantId, CancellationToken ct = default);
+}
+
+public interface IAiAssetEnrichService
+{
+    Task<ServiceResult<AiAssetEnrichResponseDto>> EnrichAssetAsync(
+        long tenantId,
+        long userId,
+        bool isSystemUser,
+        IReadOnlyList<string> jwtRoles,
+        AiAssetEnrichRequestDto request,
+        CancellationToken ct = default);
 }

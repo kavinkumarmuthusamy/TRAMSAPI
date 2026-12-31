@@ -3,16 +3,54 @@ using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Application.DTOs.AI;
 
+public class AiAnalyzedImagePreviewDto
+{
+    public int Index { get; set; }
+    public long MediaAssetId { get; set; }
+    public string StorageUrl { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public bool IsPrimary { get; set; }
+    public string? Note { get; set; }
+}
+
 public class AiMeterAnalyzeResponseDto
 {
     public long MediaAssetId { get; set; }
     public string StorageUrl { get; set; } = string.Empty;
+    public string? StudioStorageUrl { get; set; }
+    public long? StudioMediaAssetId { get; set; }
+    public string? OriginalStorageUrl { get; set; }
+    public int PrimaryImageIndex { get; set; }
+    public List<AiAnalyzedImagePreviewDto> ImagePreviews { get; set; } = new();
     public string MeterType { get; set; } = "unknown";
+    public string? DetectedAssetKind { get; set; }
     public string? DocumentTitle { get; set; }
     public decimal? ReadingValue { get; set; }
     public string? Unit { get; set; }
     public double Confidence { get; set; }
     public string? VehicleHint { get; set; }
+    public string? VehicleCategoryHint { get; set; }
+    public string? VehicleTypeHint { get; set; }
+    public string? BrandHint { get; set; }
+    public string? ModelHint { get; set; }
+    public string? FuelTypeHint { get; set; }
+    public string? PlateColor { get; set; }
+    public string? RtoState { get; set; }
+    public string? RtoOffice { get; set; }
+    public string? PlateSeriesType { get; set; }
+    public List<string> FuelSignals { get; set; } = new();
+    public decimal? TopSpeedHint { get; set; }
+    public string? TypicalPowerOrCapacity { get; set; }
+    public string? ServiceIntervalHint { get; set; }
+    public List<string> ContributingProviders { get; set; } = new();
+    public bool? SupportsImplementsHint { get; set; }
+    public string? OwnershipTypeHint { get; set; }
+    public int? ManufacturingYearHint { get; set; }
+    public string? ImplementCategoryHint { get; set; }
+    public string? ImplementNameHint { get; set; }
+    public string? AssetDescriptionHint { get; set; }
+    public List<string> MissingFields { get; set; } = new();
+    public List<string> PerImageNotes { get; set; } = new();
     public long? MatchedVehicleId { get; set; }
     public string? MatchedVehicleNumber { get; set; }
     public decimal? CurrentVehicleKilometers { get; set; }
@@ -45,6 +83,8 @@ public class AiMeterPrepareSaveRequestDto
 {
     public long? ConversationId { get; set; }
     public long? MediaAssetId { get; set; }
+    public long? SelectedMediaAssetId { get; set; }
+    public string? ImageSelectionMode { get; set; }
 
     [Required]
     [StringLength(40)]
@@ -66,6 +106,20 @@ public class AiMeterPrepareSaveRequestDto
     public string? PhoneNo { get; set; }
     public string? LicenseNo { get; set; }
     public DateOnly? LicenseExpiryDate { get; set; }
+    public string? VehicleNumber { get; set; }
+    public string? VehicleCategoryName { get; set; }
+    public string? VehicleTypeName { get; set; }
+    public string? BrandName { get; set; }
+    public string? ModelName { get; set; }
+    public string? FuelName { get; set; }
+    public decimal? TopSpeed { get; set; }
+    public int? ManufacturingYear { get; set; }
+    public bool? SupportsImplements { get; set; }
+    public string? OwnershipType { get; set; }
+    public string? VehicleStatus { get; set; }
+    public string? ImplementCategory { get; set; }
+    public string? ImplementName { get; set; }
+    public string? CompatibleVehicleType { get; set; }
     public string? Notes { get; set; }
 }
 

@@ -24,6 +24,9 @@ public partial class AiWritePreviewService : IAiWritePreviewService
     private readonly IJobPaymentService _paymentService;
     private readonly IAmountTallyService _tallyService;
     private readonly IVehicleTypeService _vehicleTypeService;
+    private readonly IVehicleCategoryService _vehicleCategoryService;
+    private readonly IVehicleBrandService _vehicleBrandService;
+    private readonly IFuelTypeService _fuelTypeService;
     private readonly IImplementationMasterService _implementMasterService;
     private readonly IImplementAssetService _implementAssetService;
     private readonly IRoleService _roleService;
@@ -43,6 +46,9 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         IJobPaymentService paymentService,
         IAmountTallyService tallyService,
         IVehicleTypeService vehicleTypeService,
+        IVehicleCategoryService vehicleCategoryService,
+        IVehicleBrandService vehicleBrandService,
+        IFuelTypeService fuelTypeService,
         IImplementationMasterService implementMasterService,
         IImplementAssetService implementAssetService,
         IRoleService roleService,
@@ -61,6 +67,9 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         _paymentService = paymentService;
         _tallyService = tallyService;
         _vehicleTypeService = vehicleTypeService;
+        _vehicleCategoryService = vehicleCategoryService;
+        _vehicleBrandService = vehicleBrandService;
+        _fuelTypeService = fuelTypeService;
         _implementMasterService = implementMasterService;
         _implementAssetService = implementAssetService;
         _roleService = roleService;
@@ -123,6 +132,8 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "create_rate_card" => await PrepareCreateRateCardAsync(permissions, conversationId, tool, arguments, ct),
             "create_user" => await PrepareCreateUserAsync(permissions, conversationId, tool, arguments, ct),
             "create_salary_config" => await PrepareCreateSalaryConfigAsync(permissions, conversationId, tool, arguments, ct),
+            "create_vehicle" => await PrepareCreateVehicleAsync(permissions, conversationId, tool, arguments, ct),
+            "create_implement" => await PrepareCreateImplementAsync(permissions, conversationId, tool, arguments, ct),
             _ => new AiWritePreviewOutcome(false, false, false, $"No preview handler for '{toolName}'.", null, new())
         };
 

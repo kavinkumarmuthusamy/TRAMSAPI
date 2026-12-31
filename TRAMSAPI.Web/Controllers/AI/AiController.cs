@@ -13,6 +13,7 @@ public class AiController : ApiControllerBase
     private readonly IAiWritePreviewService _previewService;
     private readonly IAiWriteConfirmationService _confirmService;
     private readonly IAiMeterService _meterService;
+    private readonly IAiAssetEnrichService _assetEnrichService;
     private readonly IAiFeedbackUsageService _feedbackUsageService;
     private readonly IAiPermissionChecker _permissionChecker;
     private readonly IAiKeepAliveMonitor _keepAliveMonitor;
@@ -22,6 +23,7 @@ public class AiController : ApiControllerBase
         IAiWritePreviewService previewService,
         IAiWriteConfirmationService confirmService,
         IAiMeterService meterService,
+        IAiAssetEnrichService assetEnrichService,
         IAiFeedbackUsageService feedbackUsageService,
         IAiPermissionChecker permissionChecker,
         IAiKeepAliveMonitor keepAliveMonitor,
@@ -31,6 +33,7 @@ public class AiController : ApiControllerBase
         _previewService = previewService;
         _confirmService = confirmService;
         _meterService = meterService;
+        _assetEnrichService = assetEnrichService;
         _feedbackUsageService = feedbackUsageService;
         _permissionChecker = permissionChecker;
         _keepAliveMonitor = keepAliveMonitor;
@@ -207,12 +210,33 @@ public class AiController : ApiControllerBase
         return FromServiceResult(result);
     }
 
+    [HttpPost("assets/enrich")]
+    [EnableRateLimiting("AiLimiter")]
+    public async Task<IActionResult> EnrichAssetSpecs(
+        [FromBody] AiAssetEnrichRequestDto request,
+        [FromQuery] long? tenantId = null,
+        CancellationToken ct = default)
+    {
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
+            return error!;
+
+        var result = await _assetEnrichService.EnrichAssetAsync(
+            resolvedTenantId,
+            userId,
+            CurrentUser.IsSystemUser,
+            CurrentUser.Roles,
+            request,
+            ct);
+        return FromServiceResult(result);
+    }
+
     [HttpPost("meter-readings/analyze")]
     [EnableRateLimiting("AiLimiter")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(10 * 1024 * 1024)]
+    [RequestSizeLimit(30 * 1024 * 1024)]
     public async Task<IActionResult> AnalyzeMeterPhoto(
-        IFormFile file,
+        IFormFile? file = null,
+        List<IFormFile>? files = null,
         [FromForm] string expectedKind = "auto",
         [FromForm] string? vehicleHint = null,
         [FromForm] string? preferredProvider = null,
@@ -225,16 +249,30 @@ public class AiController : ApiControllerBase
             return error!;
 
         await using var uploads = new OpenedUploadScope();
-        var tracked = uploads.Track(file);
-        if (tracked == null)
-            return FailResponse(StatusCodes.Status400BadRequest, "Please upload a valid meter or bill photo.");
+        var trackedFiles = new List<Application.DTOs.Uploads.FileUploadInput>();
+        var rawList = (files != null && files.Count > 0)
+            ? files
+            : (file != null ? new List<IFormFile> { file } : new List<IFormFile>());
 
-        var result = await _meterService.AnalyzeMeterAsync(
+        if (rawList.Count == 0)
+            return FailResponse(StatusCodes.Status400BadRequest, "Please upload 1 to 3 valid photos.");
+        if (rawList.Count > 3)
+            return FailResponse(StatusCodes.Status400BadRequest, "You can upload a maximum of 3 photos at once.");
+
+        foreach (var f in rawList)
+        {
+            var t = uploads.Track(f);
+            if (t != null) trackedFiles.Add(t);
+        }
+        if (trackedFiles.Count == 0)
+            return FailResponse(StatusCodes.Status400BadRequest, "Please upload 1 to 3 valid photos.");
+
+        var result = await _meterService.AnalyzeMetersAsync(
             resolvedTenantId,
             userId,
             CurrentUser.IsSystemUser,
             CurrentUser.Roles,
-            tracked,
+            trackedFiles,
             expectedKind,
             vehicleHint,
             preferredProvider,

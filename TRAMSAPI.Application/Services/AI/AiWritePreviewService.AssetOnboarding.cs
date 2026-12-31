@@ -1,0 +1,269 @@
+using TRAMSAPI.Application.DTOs;
+using TRAMSAPI.Application.DTOs.AI;
+using TRAMSAPI.Application.DTOs.Common;
+using TRAMSAPI.Application.DTOs.Implements;
+using TRAMSAPI.Application.Interfaces;
+using TRAMSAPI.Domain.Enums;
+
+namespace TRAMSAPI.Application.Services;
+
+public partial class AiWritePreviewService
+{
+    private async Task<AiWritePreviewOutcome> PrepareCreateVehicleAsync(
+        AiPermissionSnapshot permissions, long convId, AiToolDescriptor tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        var rawPlate = AiSecurityHelper.TryGetString(args, "vehicleNumber");
+        if (string.IsNullOrWhiteSpace(rawPlate))
+        {
+            return new AiWritePreviewOutcome(false, false, true,
+                "Please provide the **Vehicle Registration Number** (e.g., TN36BT9246 or TN36AT4609) to add this vehicle.",
+                null, new());
+        }
+
+        var plate = new string(rawPlate.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        if (plate.Length < 4 || plate.Length > 20)
+            return ValidationError($"'{rawPlate}' does not look like a valid vehicle number (expected 4-20 alphanumeric chars).");
+
+        // Duplicate check in tenant
+        var existingVehs = (await _vehicleService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 }))
+            .Data?.Items ?? Array.Empty<VehicleResponseDto>();
+        var dup = existingVehs.FirstOrDefault(v => string.Equals(NormalizeCompact(v.VehicleNumber), plate, StringComparison.OrdinalIgnoreCase));
+        if (dup != null)
+            return ValidationError($"Vehicle '{dup.VehicleNumber}' is already registered in your fleet (ID #{dup.VehicleId}).");
+
+        var categoryName = AiSecurityHelper.TryGetString(args, "categoryName") ?? "Tractor";
+        var typeName = AiSecurityHelper.TryGetString(args, "typeName") ?? "Tractor";
+        var brandName = AiSecurityHelper.TryGetString(args, "brandName");
+        var modelName = AiSecurityHelper.TryGetString(args, "modelName");
+        var fuelName = AiSecurityHelper.TryGetString(args, "fuelName") ?? "Diesel";
+        var currentKm = AiSecurityHelper.TryGetDecimal(args, "currentKilometers");
+        var topSpeed = AiSecurityHelper.TryGetDecimal(args, "topSpeed");
+        var mfgYear = (int?)AiSecurityHelper.TryGetLong(args, "manufacturingYear");
+        var supportsImpl = AiSecurityHelper.TryGetBool(args, "supportsImplements")
+                           ?? typeName.Contains("tractor", StringComparison.OrdinalIgnoreCase);
+        var desc = AiSecurityHelper.TryGetString(args, "description");
+        var imageMediaId = AiSecurityHelper.TryGetLong(args, "imageMediaAssetId");
+        var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "studio";
+
+        if (string.IsNullOrWhiteSpace(brandName))
+        {
+            return new AiWritePreviewOutcome(false, false, true,
+                $"Which **Vehicle Brand** applies to '{plate}' (e.g., Mahindra, Swaraj, John Deere, Ashok Leyland)?",
+                null, new());
+        }
+        if (currentKm is < 0)
+            return ValidationError("Meter reading cannot be negative.");
+        if (topSpeed is < 0 or > 400)
+            return ValidationError("Top speed must be between 0 and 400 km/h.");
+        if (mfgYear is < 1950 or > 2100)
+            return ValidationError("Manufacturing year must be between 1950 and 2100.");
+
+        var ownership = Enum.TryParse<OwnerShipType>(AiSecurityHelper.TryGetString(args, "ownershipType"), true, out var ow) ? ow : OwnerShipType.Own;
+        var vehStatus = Enum.TryParse<Status>(AiSecurityHelper.TryGetString(args, "vehicleStatus"), true, out var st) ? st : Status.Active;
+
+        // Resolve existing master catalogs (Tenant + Global) cleanly
+        var cats = (await _vehicleCategoryService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<VehicleCategoryResponseDto>();
+        var types = (await _vehicleTypeService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<VehicleTypeResponseDto>();
+        var brands = (await _vehicleBrandService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<VehicleBrandResponseDto>();
+        var fuels = (await _fuelTypeService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<FuelTypeResponseDto>();
+
+        var matchedType = types.FirstOrDefault(t => string.Equals(t.TypeName, typeName, StringComparison.OrdinalIgnoreCase))
+                          ?? types.FirstOrDefault(t => AiAssetNameMatcher.MatchMasterName(t.TypeName, typeName));
+        var matchedCat = matchedType != null
+            ? cats.FirstOrDefault(c => c.VehicleCategoryId == matchedType.VehicleCategoryId)
+            : (cats.FirstOrDefault(c => string.Equals(c.CategoryName, categoryName, StringComparison.OrdinalIgnoreCase))
+               ?? cats.FirstOrDefault(c => AiAssetNameMatcher.MatchMasterName(c.CategoryName, categoryName)));
+        var matchedBrand = brands.FirstOrDefault(b => string.Equals(b.BrandName, brandName, StringComparison.OrdinalIgnoreCase))
+                           ?? brands.FirstOrDefault(b => AiAssetNameMatcher.MatchMasterName(b.BrandName, brandName));
+        var matchedFuel = fuels.FirstOrDefault(f => string.Equals(f.FuelName, fuelName, StringComparison.OrdinalIgnoreCase))
+                          ?? fuels.FirstOrDefault(f => AiAssetNameMatcher.MatchMasterName(f.FuelName, fuelName, AiAssetNameMatcher.FuelAliases));
+
+        if (matchedCat == null && !permissions.HasPermission("vehicle_categories", "Create"))
+        {
+            if (cats.Count > 0)
+            {
+                return new AiWritePreviewOutcome(false, false, true, $"Vehicle category '{categoryName}' was not found. Select an existing category:", null,
+                    cats.Take(8).Select(c => new AiClarificationOptionDto { Label = c.CategoryName, Value = $"Add vehicle {plate} with category {c.CategoryName}" }).ToList());
+            }
+            return new AiWritePreviewOutcome(false, true, false, $"Permission denied: missing 'vehicle_categories:Create' to add category '{categoryName}'.", null, new());
+        }
+        if (matchedType == null && !permissions.HasPermission("vehicle_types", "Create"))
+        {
+            if (types.Count > 0)
+            {
+                return new AiWritePreviewOutcome(false, false, true, $"Vehicle type '{typeName}' was not found. Select an existing type:", null,
+                    types.Take(8).Select(t => new AiClarificationOptionDto { Label = t.TypeName, Value = $"Add vehicle {plate} with type {t.TypeName}" }).ToList());
+            }
+            return new AiWritePreviewOutcome(false, true, false, $"Permission denied: missing 'vehicle_types:Create' to add type '{typeName}'.", null, new());
+        }
+        if (matchedBrand == null && !permissions.HasPermission("vehicle_brands", "Create"))
+        {
+            if (brands.Count > 0)
+            {
+                return new AiWritePreviewOutcome(false, false, true, $"Brand '{brandName}' was not found. Select an existing brand:", null,
+                    brands.Take(8).Select(b => new AiClarificationOptionDto { Label = b.BrandName, Value = $"Add vehicle {plate} with brand {b.BrandName}" }).ToList());
+            }
+            return new AiWritePreviewOutcome(false, true, false, $"Permission denied: missing 'vehicle_brands:Create' to add brand '{brandName}'.", null, new());
+        }
+        if (matchedFuel == null && !permissions.HasPermission("fuel_types", "Create"))
+        {
+            if (fuels.Count > 0)
+            {
+                return new AiWritePreviewOutcome(false, false, true, $"Fuel type '{fuelName}' was not found. Select an existing fuel type:", null,
+                    fuels.Take(8).Select(f => new AiClarificationOptionDto { Label = f.FuelName, Value = $"Add vehicle {plate} with fuel {f.FuelName}" }).ToList());
+            }
+            return new AiWritePreviewOutcome(false, true, false, $"Permission denied: missing 'fuel_types:Create' to add fuel '{fuelName}'.", null, new());
+        }
+
+        string? verifiedImageLabel = null;
+        if (imageMediaId is > 0)
+        {
+            var media = await _aiRepo.GetMediaAssetAsync(permissions.TenantId, permissions.UserId, imageMediaId.Value, ct);
+            if (media == null)
+                return ValidationError("Uploaded asset photo was not found for your account.");
+            verifiedImageLabel = string.Equals(imageMode, "original", StringComparison.OrdinalIgnoreCase)
+                ? $"Original Photo ({media.FileName})"
+                : $"Studio Cutout PNG ({media.FileName})";
+        }
+
+        var effBrand = matchedBrand?.BrandName ?? brandName.Trim();
+        var effType = matchedType?.TypeName ?? typeName.Trim();
+        var effCat = matchedCat?.CategoryName ?? categoryName.Trim();
+        var effFuel = matchedFuel?.FuelName ?? fuelName.Trim();
+
+        var payload = new
+        {
+            VehicleNumber = plate,
+            VehicleCategoryId = matchedCat?.VehicleCategoryId,
+            CategoryName = effCat,
+            AutoCreateCategory = matchedCat == null,
+            VehicleTypeId = matchedType?.VehicleTypeId,
+            TypeName = effType,
+            AutoCreateType = matchedType == null,
+            VehicleBrandId = matchedBrand?.VehicleBrandId,
+            BrandName = effBrand,
+            AutoCreateBrand = matchedBrand == null,
+            FuelTypeId = matchedFuel?.FuelTypeId,
+            FuelName = effFuel,
+            AutoCreateFuel = matchedFuel == null,
+            ModelName = modelName,
+            CurrentKilometers = currentKm,
+            TopSpeed = topSpeed,
+            ManufacturingYear = mfgYear,
+            IsImplement = supportsImpl,
+            OwnershipType = (int)ownership,
+            VehicleStatus = (int)vehStatus,
+            ImageMediaAssetId = imageMediaId,
+            Description = desc
+        };
+
+        var changes = new List<AiFieldDiffDto>
+        {
+            new() { Field = "Vehicle Number", Before = "-", After = plate },
+            new() { Field = "Category", Before = "-", After = matchedCat == null ? $"{effCat} (new master)" : effCat },
+            new() { Field = "Vehicle Type", Before = "-", After = matchedType == null ? $"{effType} (new master)" : effType },
+            new() { Field = "Brand", Before = "-", After = matchedBrand == null ? $"{effBrand} (new master)" : effBrand },
+            new() { Field = "Model", Before = "-", After = string.IsNullOrWhiteSpace(modelName) ? "-" : modelName },
+            new() { Field = "Fuel Type", Before = "-", After = matchedFuel == null ? $"{effFuel} (new master)" : effFuel },
+            new() { Field = "Supports Implements", Before = "-", After = supportsImpl ? "Yes" : "No" },
+            new() { Field = "Ownership / Status", Before = "-", After = $"{ownership} / {vehStatus}" }
+        };
+        if (currentKm.HasValue)
+            changes.Add(new() { Field = "Current Meter Reading", Before = "-", After = currentKm.Value.ToString("0.##") });
+        if (topSpeed.HasValue)
+            changes.Add(new() { Field = "Top Speed", Before = "-", After = $"{topSpeed.Value:0.#} km/h" });
+        if (!string.IsNullOrWhiteSpace(verifiedImageLabel))
+            changes.Add(new() { Field = "Saved Vehicle Photo", Before = "-", After = verifiedImageLabel });
+        if (!string.IsNullOrWhiteSpace(desc))
+            changes.Add(new() { Field = "Notes", Before = "-", After = desc });
+
+        return await PersistProposalAsync(
+            permissions, convId, tool, "Vehicle", null, $"{plate} ({effBrand} {modelName})".Trim(),
+            $"Create vehicle '{plate}' — {effBrand} {modelName ?? ""} ({effType}, {effFuel})".Replace("  ", " ").Trim(),
+            payload, changes, ct);
+    }
+
+    private async Task<AiWritePreviewOutcome> PrepareCreateImplementAsync(
+        AiPermissionSnapshot permissions, long convId, AiToolDescriptor tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        var categoryName = AiSecurityHelper.TryGetString(args, "implementCategory");
+        var implName = AiSecurityHelper.TryGetString(args, "implementName");
+        var compatType = AiSecurityHelper.TryGetString(args, "compatibleVehicleType") ?? "Tractor";
+        var desc = AiSecurityHelper.TryGetString(args, "description");
+        var imageMediaId = AiSecurityHelper.TryGetLong(args, "imageMediaAssetId");
+        var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "studio";
+
+        if (string.IsNullOrWhiteSpace(implName) && string.IsNullOrWhiteSpace(categoryName))
+        {
+            return new AiWritePreviewOutcome(false, false, true,
+                "Please provide the **Implement Category / Master** (e.g., Rotavator, Kalappai, Spring Cultivator, Trailer) and **Implement Name**.",
+                null, new());
+        }
+
+        var effCategory = !string.IsNullOrWhiteSpace(categoryName) ? categoryName.Trim() : implName!.Trim();
+        var effName = !string.IsNullOrWhiteSpace(implName) ? implName.Trim() : effCategory;
+        var ownership = Enum.TryParse<OwnerShipType>(AiSecurityHelper.TryGetString(args, "ownershipType"), true, out var ow) ? ow : OwnerShipType.Own;
+        var status = Enum.TryParse<Status>(AiSecurityHelper.TryGetString(args, "status"), true, out var st) ? st : Status.Active;
+
+        var masters = (await _implementMasterService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 }, null, true, ct))
+            .Data?.Items ?? Array.Empty<ImplementationMasterDto>();
+
+        var matchedMaster = masters.FirstOrDefault(m => string.Equals(m.ImplementationName, effCategory, StringComparison.OrdinalIgnoreCase))
+                            ?? masters.FirstOrDefault(m => AiAssetNameMatcher.MatchMasterName(m.ImplementationName, effCategory, AiAssetNameMatcher.ImplementAliases));
+
+        if (matchedMaster == null && !permissions.HasPermission("implementation_masters", "Create"))
+        {
+            if (masters.Count > 0)
+            {
+                return new AiWritePreviewOutcome(false, false, true, $"Implement category '{effCategory}' was not found. Pick an existing Implementation Master:", null,
+                    masters.Take(8).Select(m => new AiClarificationOptionDto { Label = m.ImplementationName, Value = $"Add implement {effName} under {m.ImplementationName}" }).ToList());
+            }
+            return new AiWritePreviewOutcome(false, true, false, $"Permission denied: missing 'implementation_masters:Create' to add master '{effCategory}'.", null, new());
+        }
+
+        var types = (await _vehicleTypeService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<VehicleTypeResponseDto>();
+        var compatVtId = types.FirstOrDefault(t => AiAssetNameMatcher.MatchMasterName(t.TypeName, compatType))?.VehicleTypeId;
+
+        string? verifiedImageLabel = null;
+        if (imageMediaId is > 0)
+        {
+            var media = await _aiRepo.GetMediaAssetAsync(permissions.TenantId, permissions.UserId, imageMediaId.Value, ct);
+            if (media == null)
+                return ValidationError("Uploaded implement photo was not found for your account.");
+            verifiedImageLabel = string.Equals(imageMode, "original", StringComparison.OrdinalIgnoreCase)
+                ? $"Original Photo ({media.FileName})"
+                : $"Studio Cutout PNG ({media.FileName})";
+        }
+
+        var masterLabel = matchedMaster?.ImplementationName ?? effCategory;
+        var payload = new
+        {
+            ImplementMasterId = matchedMaster?.ImplementationMasterId,
+            ImplementCategory = masterLabel,
+            AutoCreateMaster = matchedMaster == null,
+            CompatibleVehicleTypeId = compatVtId,
+            Name = effName,
+            OwnershipType = (int)ownership,
+            Status = (int)status,
+            ImageMediaAssetId = imageMediaId,
+            Description = desc
+        };
+
+        var changes = new List<AiFieldDiffDto>
+        {
+            new() { Field = "Implement Name", Before = "-", After = effName },
+            new() { Field = "Implementation Master", Before = "-", After = matchedMaster == null ? $"{masterLabel} (new master)" : masterLabel },
+            new() { Field = "Implement Code", Before = "-", After = "Auto-generated (IMP-XXXX)" },
+            new() { Field = "Ownership / Status", Before = "-", After = $"{ownership} / {status}" }
+        };
+        if (!string.IsNullOrWhiteSpace(verifiedImageLabel))
+            changes.Add(new() { Field = "Saved Implement Photo", Before = "-", After = verifiedImageLabel });
+        if (!string.IsNullOrWhiteSpace(desc))
+            changes.Add(new() { Field = "Notes", Before = "-", After = desc });
+
+        return await PersistProposalAsync(
+            permissions, convId, tool, "ImplementAsset", null, effName,
+            $"Create implement asset '{effName}' (Master: {masterLabel}, {ownership})",
+            payload, changes, ct);
+    }
+}

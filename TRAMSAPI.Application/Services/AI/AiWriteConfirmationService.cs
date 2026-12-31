@@ -19,6 +19,13 @@ public partial class AiWriteConfirmationService : IAiWriteConfirmationService
     private readonly IAiPermissionChecker _permissionChecker;
     private readonly IExpenseService _expenseService;
     private readonly IVehicleService _vehicleService;
+    private readonly IVehicleCategoryService _vehicleCategoryService;
+    private readonly IVehicleTypeService _vehicleTypeService;
+    private readonly IVehicleBrandService _vehicleBrandService;
+    private readonly IFuelTypeService _fuelTypeService;
+    private readonly IImplementationMasterService _implementMasterService;
+    private readonly IImplementAssetService _implementAssetService;
+    private readonly ICloudinaryService _cloudinary;
     private readonly IVehicleMaintenanceRecordService _maintenanceService;
     private readonly IJobPaymentService _paymentService;
     private readonly IAmountTallyService _tallyService;
@@ -33,6 +40,13 @@ public partial class AiWriteConfirmationService : IAiWriteConfirmationService
         IAiPermissionChecker permissionChecker,
         IExpenseService expenseService,
         IVehicleService vehicleService,
+        IVehicleCategoryService vehicleCategoryService,
+        IVehicleTypeService vehicleTypeService,
+        IVehicleBrandService vehicleBrandService,
+        IFuelTypeService fuelTypeService,
+        IImplementationMasterService implementMasterService,
+        IImplementAssetService implementAssetService,
+        ICloudinaryService cloudinary,
         IVehicleMaintenanceRecordService maintenanceService,
         IJobPaymentService paymentService,
         IAmountTallyService tallyService,
@@ -46,6 +60,13 @@ public partial class AiWriteConfirmationService : IAiWriteConfirmationService
         _permissionChecker = permissionChecker;
         _expenseService = expenseService;
         _vehicleService = vehicleService;
+        _vehicleCategoryService = vehicleCategoryService;
+        _vehicleTypeService = vehicleTypeService;
+        _vehicleBrandService = vehicleBrandService;
+        _fuelTypeService = fuelTypeService;
+        _implementMasterService = implementMasterService;
+        _implementAssetService = implementAssetService;
+        _cloudinary = cloudinary;
         _maintenanceService = maintenanceService;
         _paymentService = paymentService;
         _tallyService = tallyService;

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using TRAMSAPI.Application.DTOs.AI;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Financials;
 using TRAMSAPI.Application.DTOs.Identity;
@@ -39,6 +40,29 @@ public partial class AiReadToolExecutor
 
             case "query_unified_report":
                 return await ExecuteQueryUnifiedReportAsync(permissions, arguments, query, fromDate, toDate, ct);
+
+            case "enrich_asset_specs":
+            {
+                var enrichSvc = _serviceProvider.GetRequiredService<IAiAssetEnrichService>();
+                var enrichRes = await enrichSvc.EnrichAssetAsync(
+                    permissions.TenantId,
+                    permissions.UserId,
+                    permissions.IsFullAccess,
+                    permissions.Roles,
+                    new AiAssetEnrichRequestDto
+                    {
+                        AssetKind = AiSecurityHelper.TryGetString(arguments, "assetKind") ?? "auto",
+                        Query = query ?? AiSecurityHelper.TryGetString(arguments, "query"),
+                        VehicleNumber = AiSecurityHelper.TryGetString(arguments, "vehicleNumber"),
+                        PlateColor = AiSecurityHelper.TryGetString(arguments, "plateColor"),
+                        BrandName = AiSecurityHelper.TryGetString(arguments, "brandName"),
+                        ModelName = AiSecurityHelper.TryGetString(arguments, "modelName"),
+                        FuelName = AiSecurityHelper.TryGetString(arguments, "fuelName"),
+                        UseMultiAi = AiSecurityHelper.TryGetBool(arguments, "useMultiAi") ?? true
+                    },
+                    ct);
+                return WrapServiceResult(enrichRes);
+            }
 
             case "search_organizations":
             {

@@ -221,6 +221,15 @@ public class AiEngineRagCitationItemDto
     public double Score { get; set; }
 }
 
+public class AiEngineInputImageDto
+{
+    [JsonPropertyName("mime_type")]
+    public string MimeType { get; set; } = "image/jpeg";
+
+    [JsonPropertyName("image_base64")]
+    public string ImageBase64 { get; set; } = string.Empty;
+}
+
 public class AiEngineMeterRequestDto
 {
     [JsonPropertyName("preferred_provider")]
@@ -241,8 +250,14 @@ public class AiEngineMeterRequestDto
     [JsonPropertyName("image_base64")]
     public string ImageBase64 { get; set; } = string.Empty;
 
+    [JsonPropertyName("images")]
+    public List<AiEngineInputImageDto> Images { get; set; } = new();
+
     [JsonPropertyName("raw_ocr_text")]
     public string? RawOcrText { get; set; }
+
+    [JsonPropertyName("generate_studio_image")]
+    public bool GenerateStudioImage { get; set; } = true;
 
     [JsonPropertyName("allow_failover")]
     public bool? AllowFailover { get; set; }
@@ -252,6 +267,9 @@ public class AiEngineMeterResponseDto
 {
     [JsonPropertyName("meter_type")]
     public string MeterType { get; set; } = "unknown";
+
+    [JsonPropertyName("detected_asset_kind")]
+    public string? DetectedAssetKind { get; set; }
 
     [JsonPropertyName("document_title")]
     public string? DocumentTitle { get; set; }
@@ -267,6 +285,84 @@ public class AiEngineMeterResponseDto
 
     [JsonPropertyName("vehicle_hint")]
     public string? VehicleHint { get; set; }
+
+    [JsonPropertyName("vehicle_category_hint")]
+    public string? VehicleCategoryHint { get; set; }
+
+    [JsonPropertyName("vehicle_type_hint")]
+    public string? VehicleTypeHint { get; set; }
+
+    [JsonPropertyName("brand_hint")]
+    public string? BrandHint { get; set; }
+
+    [JsonPropertyName("model_hint")]
+    public string? ModelHint { get; set; }
+
+    [JsonPropertyName("fuel_type_hint")]
+    public string? FuelTypeHint { get; set; }
+
+    [JsonPropertyName("plate_color")]
+    public string? PlateColor { get; set; }
+
+    [JsonPropertyName("rto_state")]
+    public string? RtoState { get; set; }
+
+    [JsonPropertyName("rto_office")]
+    public string? RtoOffice { get; set; }
+
+    [JsonPropertyName("plate_series_type")]
+    public string? PlateSeriesType { get; set; }
+
+    [JsonPropertyName("fuel_signals")]
+    public List<string> FuelSignals { get; set; } = new();
+
+    [JsonPropertyName("top_speed_hint")]
+    public decimal? TopSpeedHint { get; set; }
+
+    [JsonPropertyName("typical_power_or_capacity")]
+    public string? TypicalPowerOrCapacity { get; set; }
+
+    [JsonPropertyName("service_interval_hint")]
+    public string? ServiceIntervalHint { get; set; }
+
+    [JsonPropertyName("contributing_providers")]
+    public List<string> ContributingProviders { get; set; } = new();
+
+    [JsonPropertyName("supports_implements_hint")]
+    public bool? SupportsImplementsHint { get; set; }
+
+    [JsonPropertyName("ownership_type_hint")]
+    public string? OwnershipTypeHint { get; set; }
+
+    [JsonPropertyName("manufacturing_year_hint")]
+    public int? ManufacturingYearHint { get; set; }
+
+    [JsonPropertyName("implement_category_hint")]
+    public string? ImplementCategoryHint { get; set; }
+
+    [JsonPropertyName("implement_name_hint")]
+    public string? ImplementNameHint { get; set; }
+
+    [JsonPropertyName("asset_description_hint")]
+    public string? AssetDescriptionHint { get; set; }
+
+    [JsonPropertyName("missing_fields")]
+    public List<string> MissingFields { get; set; } = new();
+
+    [JsonPropertyName("per_image_notes")]
+    public List<string> PerImageNotes { get; set; } = new();
+
+    [JsonPropertyName("primary_image_index")]
+    public int PrimaryImageIndex { get; set; }
+
+    [JsonPropertyName("subject_bbox")]
+    public List<int>? SubjectBbox { get; set; }
+
+    [JsonPropertyName("studio_image_base64")]
+    public string? StudioImageBase64 { get; set; }
+
+    [JsonPropertyName("studio_mime_type")]
+    public string? StudioMimeType { get; set; }
 
     [JsonPropertyName("bill_amount")]
     public decimal? BillAmount { get; set; }

@@ -1,16 +1,14 @@
 using System.Globalization;
-using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using TRAMSAPI.Application.DTOs.AI;
 using TRAMSAPI.Application.DTOs.Common;
 using TRAMSAPI.Application.DTOs.Uploads;
 using TRAMSAPI.Application.Interfaces;
 using TRAMSAPI.Domain.Entities;
-using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Application.Services;
 
-public class AiMeterService : IAiMeterService
+public partial class AiMeterService : IAiMeterService
 {
     private readonly IAiRepository _aiRepo;
     private readonly IAiPermissionChecker _permChecker;
@@ -38,7 +36,7 @@ public class AiMeterService : IAiMeterService
         _retentionDays = int.TryParse(configuration["AiSettings:RetentionDays"], out var d) && d > 0 ? d : 90;
     }
 
-    public async Task<ServiceResult<AiMeterAnalyzeResponseDto>> AnalyzeMeterAsync(
+    public Task<ServiceResult<AiMeterAnalyzeResponseDto>> AnalyzeMeterAsync(
         long tenantId,
         long userId,
         bool isSystemUser,
@@ -49,180 +47,19 @@ public class AiMeterService : IAiMeterService
         string? preferredProvider,
         string language,
         long? conversationId,
-        CancellationToken ct = default)
-    {
-        var perms = await _permChecker.GetLivePermissionsAsync(tenantId, userId, isSystemUser, jwtRoles, ct);
-        if (perms == null)
-            return ServiceResult<AiMeterAnalyzeResponseDto>.Unauthorized("Account or organization is inactive.");
-
-        if (file.Length <= 0)
-            return ServiceResult<AiMeterAnalyzeResponseDto>.BadRequest("Please upload a valid photo.");
-
-        // Read into memory buffer once and execute Cloudinary upload + Python OCR in parallel (never stored as base64 in DB)
-        using var ms = new MemoryStream();
-        await file.Stream.CopyToAsync(ms, ct);
-        var bytes = ms.ToArray();
-
-        using var uploadStream = new MemoryStream(bytes, writable: false);
-        var uploadTask = _cloudinary.UploadAsync(
-            uploadStream,
-            file.FileName,
-            file.ContentType,
-            bytes.LongLength,
+        CancellationToken ct = default) =>
+        AnalyzeMetersAsync(
             tenantId,
-            "ai-uploads",
-            isPrivate: true,
-            cancellationToken: ct);
-
-        var extractTask = _engineClient.ExtractMeterAsync(new AiEngineMeterRequestDto
-        {
-            PreferredProvider = preferredProvider,
-            ExpectedKind = expectedKind,
-            Language = language,
-            VehicleHint = vehicleHint,
-            MimeType = file.ContentType,
-            ImageBase64 = Convert.ToBase64String(bytes),
-            AllowFailover = true
-        }, ct);
-
-        await Task.WhenAll(uploadTask, extractTask);
-        var uploadRes = uploadTask.Result;
-        var engineRes = extractTask.Result;
-
-        var assetKind = string.Equals(expectedKind, "expense_bill", StringComparison.OrdinalIgnoreCase)
-            ? AiMediaAssetKind.ExpenseBill
-            : AiMediaAssetKind.MeterPhoto;
-
-        long? matchedVehicleId = null;
-        string? matchedVehicleNumber = null;
-        decimal? currentKm = null;
-
-        var lookupHint = !string.IsNullOrWhiteSpace(engineRes.VehicleHint) ? engineRes.VehicleHint : vehicleHint;
-        if (!string.IsNullOrWhiteSpace(lookupHint) && perms.HasPermission("vehicles", "View"))
-        {
-            var found = await _vehicleService.GetAllAsync(tenantId, new PaginationFilterDto
-            {
-                TenantId = tenantId,
-                PageNumber = 1,
-                PageSize = 100
-            });
-            var hintNorm = new string(lookupHint.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
-            var matchedVehicles = (found.Data?.Items ?? Array.Empty<DTOs.VehicleResponseDto>())
-                .Where(v =>
-                {
-                    var vn = new string(v.VehicleNumber.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
-                    return string.Equals(vn, hintNorm, StringComparison.Ordinal)
-                           || (hintNorm.Length >= 4 && vn.Contains(hintNorm, StringComparison.Ordinal));
-                })
-                .ToList();
-            if (matchedVehicles.Count == 1)
-            {
-                matchedVehicleId = matchedVehicles[0].VehicleId;
-                matchedVehicleNumber = matchedVehicles[0].VehicleNumber;
-                currentKm = matchedVehicles[0].CurrentKilometers;
-            }
-        }
-
-        var extractionSummary = JsonSerializer.Serialize(new
-        {
-            engineRes.MeterType,
-            engineRes.DocumentTitle,
-            engineRes.ReadingValue,
-            engineRes.Unit,
-            engineRes.Confidence,
-            MatchedVehicleId = matchedVehicleId,
-            MatchedVehicleNumber = matchedVehicleNumber,
-            engineRes.BillAmount,
-            engineRes.SubtotalAmount,
-            engineRes.TaxAmount,
-            engineRes.VendorName,
-            engineRes.BillNumber,
-            engineRes.BillDate,
-            engineRes.PaymentMode,
-            engineRes.CategoryHint,
-            engineRes.FuelLiters,
-            engineRes.PricePerLiter,
-            engineRes.MaintenanceTypeHint,
-            engineRes.NextServiceReading,
-            engineRes.DriverName,
-            engineRes.LicenseNo,
-            engineRes.LicenseExpiryDate,
-            engineRes.LineItems
-        });
-
-        // Persist media asset once with ExtractionJson already attached (saves an extra DB round-trip)
-        var media = await _aiRepo.AddMediaAssetAsync(new AiMediaAsset
-        {
-            TenantId = tenantId,
-            UserId = userId,
-            ConversationId = conversationId,
-            AssetKind = assetKind,
-            StorageUrl = uploadRes.Url,
-            PublicId = uploadRes.PublicId,
-            FileName = file.FileName,
-            ContentType = file.ContentType,
-            FileSizeBytes = bytes.LongLength,
-            ExtractionJson = extractionSummary.Length > 2000 ? extractionSummary[..2000] : extractionSummary,
-            InjectionDetected = engineRes.InjectionDetected,
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddDays(_retentionDays)
-        }, ct);
-
-        await _aiRepo.AddUsageLogAsync(new AiUsageLog
-        {
-            TenantId = tenantId,
-            UserId = userId,
-            ConversationId = conversationId,
-            Purpose = assetKind == AiMediaAssetKind.ExpenseBill ? AiTaskPurpose.DocumentOcr : AiTaskPurpose.MeterOcr,
-            ProviderKey = engineRes.Usage.ProviderKey,
-            ModelName = engineRes.Usage.ModelName,
-            PromptTokens = engineRes.Usage.PromptTokens,
-            CompletionTokens = engineRes.Usage.CompletionTokens,
-            TotalTokens = engineRes.Usage.TotalTokens,
-            EstimatedCostUsd = engineRes.Usage.EstimatedCostUsd,
-            LatencyMs = engineRes.Usage.LatencyMs,
-            Succeeded = true,
-            CreatedAt = DateTime.UtcNow
-        }, ct);
-
-        return ServiceResult<AiMeterAnalyzeResponseDto>.Ok(new AiMeterAnalyzeResponseDto
-        {
-            MediaAssetId = media.MediaAssetId,
-            StorageUrl = _cloudinary.GetAccessibleUrl(media.StorageUrl) ?? media.StorageUrl,
-            MeterType = engineRes.MeterType,
-            DocumentTitle = engineRes.DocumentTitle,
-            ReadingValue = engineRes.ReadingValue,
-            Unit = engineRes.Unit,
-            Confidence = engineRes.Confidence,
-            VehicleHint = engineRes.VehicleHint,
-            MatchedVehicleId = matchedVehicleId,
-            MatchedVehicleNumber = matchedVehicleNumber,
-            CurrentVehicleKilometers = currentKm,
-            BillAmount = engineRes.BillAmount,
-            SubtotalAmount = engineRes.SubtotalAmount,
-            TaxAmount = engineRes.TaxAmount,
-            VendorName = engineRes.VendorName,
-            BillNumber = engineRes.BillNumber,
-            BillDate = engineRes.BillDate,
-            PaymentMode = engineRes.PaymentMode,
-            CategoryHint = engineRes.CategoryHint,
-            FuelLiters = engineRes.FuelLiters,
-            PricePerLiter = engineRes.PricePerLiter,
-            MaintenanceTypeHint = engineRes.MaintenanceTypeHint,
-            NextServiceReading = engineRes.NextServiceReading,
-            DriverName = engineRes.DriverName,
-            LicenseNo = engineRes.LicenseNo,
-            LicenseExpiryDate = engineRes.LicenseExpiryDate,
-            LineItems = engineRes.LineItems,
-            DetectedText = engineRes.DetectedText,
-            Warnings = engineRes.Warnings,
-            InjectionDetected = engineRes.InjectionDetected,
-            RequiresReview = true,
-            FallbackNotice = engineRes.FallbackNotice,
-            ProviderKey = engineRes.Usage.ProviderKey,
-            ModelName = engineRes.Usage.ModelName
-        });
-    }
+            userId,
+            isSystemUser,
+            jwtRoles,
+            new[] { file },
+            expectedKind,
+            vehicleHint,
+            preferredProvider,
+            language,
+            conversationId,
+            ct);
 
     public async Task<ServiceResult<AiActionProposalDto>> PrepareSavePreviewAsync(
         long tenantId,
@@ -243,7 +80,7 @@ public class AiMeterService : IAiMeterService
             {
                 TenantId = tenantId,
                 UserId = userId,
-                Title = "Meter / Bill Photo Review",
+                Title = "Asset & Photo Review",
                 Language = "en",
                 ProviderKey = "gemini",
                 CreatedAt = DateTime.UtcNow,
@@ -252,8 +89,39 @@ public class AiMeterService : IAiMeterService
             conversationId = conv.ConversationId;
         }
 
+        var chosenMediaId = request.SelectedMediaAssetId ?? request.MediaAssetId;
+
         Dictionary<string, object?> args = request.TargetAction.Trim().ToLowerInvariant() switch
         {
+            "create_vehicle" => new Dictionary<string, object?>
+            {
+                ["vehicleNumber"] = request.VehicleNumber,
+                ["categoryName"] = request.VehicleCategoryName,
+                ["typeName"] = request.VehicleTypeName,
+                ["brandName"] = request.BrandName,
+                ["modelName"] = request.ModelName,
+                ["fuelName"] = request.FuelName,
+                ["currentKilometers"] = request.ReadingValue,
+                ["topSpeed"] = request.TopSpeed,
+                ["manufacturingYear"] = request.ManufacturingYear,
+                ["supportsImplements"] = request.SupportsImplements,
+                ["ownershipType"] = request.OwnershipType ?? "Own",
+                ["vehicleStatus"] = request.VehicleStatus ?? "Active",
+                ["imageMediaAssetId"] = chosenMediaId,
+                ["imageSelectionMode"] = request.ImageSelectionMode ?? "studio",
+                ["description"] = request.Notes
+            },
+            "create_implement" => new Dictionary<string, object?>
+            {
+                ["implementCategory"] = request.ImplementCategory,
+                ["implementName"] = request.ImplementName,
+                ["compatibleVehicleType"] = request.CompatibleVehicleType ?? request.VehicleTypeName ?? "Tractor",
+                ["ownershipType"] = request.OwnershipType ?? "Own",
+                ["status"] = request.VehicleStatus ?? "Active",
+                ["imageMediaAssetId"] = chosenMediaId,
+                ["imageSelectionMode"] = request.ImageSelectionMode ?? "studio",
+                ["description"] = request.Notes
+            },
             "create_expense" => new Dictionary<string, object?>
             {
                 ["title"] = request.Title,
@@ -290,7 +158,7 @@ public class AiMeterService : IAiMeterService
         if (preview.IsPermissionDenied)
             return ServiceResult<AiActionProposalDto>.Forbidden(preview.ErrorMessage ?? "Permission denied.");
         if (!preview.Succeeded || preview.Proposal == null)
-            return ServiceResult<AiActionProposalDto>.BadRequest(preview.ErrorMessage ?? "Could not prepare meter save preview.");
+            return ServiceResult<AiActionProposalDto>.BadRequest(preview.ErrorMessage ?? "Could not prepare save preview.");
 
         return ServiceResult<AiActionProposalDto>.Ok(preview.Proposal);
     }

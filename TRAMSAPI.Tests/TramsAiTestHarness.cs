@@ -66,6 +66,7 @@ public sealed class FakeAiEngineClient : IAiEngineClient
     public Queue<Func<AiEngineChatTurnRequestDto, AiEngineChatTurnResponseDto>> ChatTurns { get; } = new();
     public List<AiEngineChatTurnRequestDto> CapturedChatRequests { get; } = new();
     public Func<AiEngineMeterRequestDto, AiEngineMeterResponseDto>? MeterHandler { get; set; }
+    public Func<AiEngineAssetEnrichRequestDto, AiEngineAssetEnrichResponseDto>? EnrichHandler { get; set; }
     public int HealthCheckCallCount { get; private set; }
     public bool LastHealthProbeRequested { get; private set; }
 
@@ -126,6 +127,37 @@ public sealed class FakeAiEngineClient : IAiEngineClient
                 TotalTokens = 150,
                 EstimatedCostUsd = 0.0002m,
                 LatencyMs = 110
+            }
+        });
+    }
+
+    public Task<AiEngineAssetEnrichResponseDto> EnrichAssetAsync(AiEngineAssetEnrichRequestDto request, CancellationToken ct = default)
+    {
+        if (EnrichHandler != null)
+            return Task.FromResult(EnrichHandler(request));
+
+        return Task.FromResult(new AiEngineAssetEnrichResponseDto
+        {
+            AssetKind = request.AssetKind == "implement" ? "implement" : "vehicle",
+            VehicleNumber = request.VehicleNumber,
+            RtoState = request.VehicleNumber?.StartsWith("TN", StringComparison.OrdinalIgnoreCase) == true ? "Tamil Nadu" : null,
+            RtoOffice = request.VehicleNumber?.StartsWith("TN36", StringComparison.OrdinalIgnoreCase) == true ? "Gobichettipalayam" : null,
+            BrandName = request.BrandName ?? "Swaraj",
+            ModelName = request.ModelName ?? "855 FE",
+            VehicleCategoryName = "Tractor",
+            VehicleTypeName = "Tractor",
+            FuelTypeName = request.FuelName ?? "Diesel",
+            SupportsImplements = true,
+            RecommendedTopSpeed = 33m,
+            Confidence = 0.92,
+            ContributingProviders = new List<string> { "trams-kb", "gemini" },
+            Usage = new AiEngineUsageDto
+            {
+                ProviderKey = "gemini",
+                ModelName = "gemini-3.5-flash-lite",
+                PromptTokens = 60,
+                CompletionTokens = 25,
+                TotalTokens = 85
             }
         });
     }

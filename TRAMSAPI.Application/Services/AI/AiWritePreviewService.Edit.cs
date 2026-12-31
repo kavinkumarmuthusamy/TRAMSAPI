@@ -128,6 +128,29 @@ public partial class AiWritePreviewService
             new("effectiveFrom", "Effective From", "date"),
             new("effectiveTo", "Effective To", "date"),
             new("notes", "Notes", "text")
+        },
+        ["create_vehicle"] = new()
+        {
+            new("vehicleNumber", "Vehicle Number", "text"),
+            new("categoryName", "Category", "text"),
+            new("typeName", "Vehicle Type", "text"),
+            new("brandName", "Brand", "text"),
+            new("modelName", "Model", "text"),
+            new("fuelName", "Fuel Type", "text"),
+            new("currentKilometers", "Current KM / Hours", "number"),
+            new("manufacturingYear", "Manufacturing Year", "number"),
+            new("ownershipType", "Ownership", "select", new() { "Own", "Rental", "Lease" }),
+            new("vehicleStatus", "Status", "select", new() { "Active", "Available", "Maintenance", "Inactive" }),
+            new("description", "Notes", "text")
+        },
+        ["create_implement"] = new()
+        {
+            new("implementName", "Implement Name", "text"),
+            new("implementCategory", "Implementation Master", "text"),
+            new("compatibleVehicleType", "Compatible Vehicle Type", "text"),
+            new("ownershipType", "Ownership", "select", new() { "Own", "Rental", "Lease" }),
+            new("status", "Status", "select", new() { "Active", "Available", "Maintenance", "Inactive" }),
+            new("description", "Notes", "text")
         }
     };
 
