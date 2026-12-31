@@ -239,6 +239,20 @@ public partial class AiMeterService
             OriginalStorageUrl = primaryOrigUrl,
             CatalogImageUrl = catalogUrl,
             CatalogImageCandidates = candidates,
+            DetectedItems = (engineRes.DetectedItems ?? new List<AiEngineDetectedImplementItemDto>())
+                .Select(d => new AiDetectedImplementItemDto
+                {
+                    ImageIndex = Math.Clamp(d.ImageIndex, 0, Math.Max(0, previews.Count - 1)),
+                    ImplementCategory = d.ImplementCategory,
+                    ImplementName = d.ImplementName,
+                    CompatibleVehicleType = d.CompatibleVehicleType ?? "Tractor",
+                    OwnershipType = d.OwnershipType ?? "Own",
+                    Description = d.Description,
+                    DefaultCount = Math.Clamp(d.DefaultCount, 1, 20),
+                    CatalogImageUrl = d.CatalogImageUrl,
+                    CatalogImageCandidates = d.CatalogImageCandidates ?? new List<string>()
+                })
+                .ToList(),
             PrimaryImageIndex = primaryIdx,
             ImagePreviews = previews,
             MeterType = engineRes.MeterType ?? "auto",

@@ -91,7 +91,13 @@ public partial class AiMeterService : IAiMeterService
 
         var chosenMediaId = request.SelectedMediaAssetId ?? request.MediaAssetId;
 
-        Dictionary<string, object?> args = request.TargetAction.Trim().ToLowerInvariant() switch
+        var normalizedAction = request.TargetAction.Trim().ToLowerInvariant();
+        if (request.BatchImplements is { Count: > 0 } && (normalizedAction == "create_implement" || normalizedAction == "create_implements_batch"))
+        {
+            normalizedAction = "create_implements_batch";
+        }
+
+        Dictionary<string, object?> args = normalizedAction switch
         {
             "create_vehicle" => new Dictionary<string, object?>
             {
@@ -119,10 +125,28 @@ public partial class AiMeterService : IAiMeterService
                 ["compatibleVehicleType"] = request.CompatibleVehicleType ?? request.VehicleTypeName ?? "Tractor",
                 ["ownershipType"] = request.OwnershipType ?? "Own",
                 ["status"] = request.VehicleStatus ?? "Active",
+                ["count"] = Math.Clamp(request.Count ?? 1, 1, 20),
                 ["imageMediaAssetId"] = chosenMediaId,
                 ["imageSelectionMode"] = request.ImageSelectionMode ?? "catalog",
                 ["imageUrl"] = request.ImageUrl,
                 ["description"] = request.Notes
+            },
+            "create_implements_batch" => new Dictionary<string, object?>
+            {
+                ["items"] = (request.BatchImplements ?? new List<AiImplementBatchItemRequestDto>())
+                    .Select(i => new Dictionary<string, object?>
+                    {
+                        ["implementCategory"] = i.ImplementCategory,
+                        ["implementName"] = i.ImplementName,
+                        ["compatibleVehicleType"] = i.CompatibleVehicleType ?? "Tractor",
+                        ["ownershipType"] = i.OwnershipType ?? "Own",
+                        ["status"] = i.VehicleStatus ?? "Active",
+                        ["count"] = Math.Clamp(i.Count, 1, 20),
+                        ["imageMediaAssetId"] = i.SelectedMediaAssetId,
+                        ["imageSelectionMode"] = i.ImageSelectionMode ?? "original",
+                        ["imageUrl"] = i.ImageUrl,
+                        ["description"] = i.Notes
+                    }).ToList()
             },
             "create_expense" => new Dictionary<string, object?>
             {
@@ -156,7 +180,7 @@ public partial class AiMeterService : IAiMeterService
             }
         };
 
-        var preview = await _writePreview.PrepareWriteProposalAsync(perms, conversationId, request.TargetAction, args, ct);
+        var preview = await _writePreview.PrepareWriteProposalAsync(perms, conversationId, normalizedAction, args, ct);
         if (preview.IsPermissionDenied)
             return ServiceResult<AiActionProposalDto>.Forbidden(preview.ErrorMessage ?? "Permission denied.");
         if (!preview.Succeeded || preview.Proposal == null)

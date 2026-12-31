@@ -49,6 +49,7 @@ public partial class AiWritePreviewService
         var imageMediaId = AiSecurityHelper.TryGetLong(args, "imageMediaAssetId");
         var imageUrl = AiSecurityHelper.TryGetString(args, "imageUrl");
         var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "catalog";
+        var count = (int)Math.Clamp(AiSecurityHelper.TryGetLong(args, "count") ?? 1, 1, 20);
 
         if (string.IsNullOrWhiteSpace(brandName))
         {
@@ -192,6 +193,7 @@ public partial class AiWritePreviewService
         var imageMediaId = AiSecurityHelper.TryGetLong(args, "imageMediaAssetId");
         var imageUrl = AiSecurityHelper.TryGetString(args, "imageUrl");
         var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "catalog";
+        var count = (int)Math.Clamp(AiSecurityHelper.TryGetLong(args, "count") ?? 1, 1, 20);
 
         if (string.IsNullOrWhiteSpace(implName) && string.IsNullOrWhiteSpace(categoryName))
         {
@@ -238,27 +240,173 @@ public partial class AiWritePreviewService
             Name = effName,
             OwnershipType = (int)ownership,
             Status = (int)status,
+            Count = count,
             ImageMediaAssetId = imgSelection.MediaAssetId,
             ImageUrl = imgSelection.ExternalImageUrl,
             Description = desc
         };
 
+        var codeText = count > 1
+            ? $"{count} unique codes assigned automatically"
+            : "Assigned automatically";
+
         var changes = new List<AiFieldDiffDto>
         {
             new() { Field = "Implement Name", Before = "-", After = effName },
-            new() { Field = "Implementation Master", Before = "-", After = matchedMaster == null ? $"{masterLabel} (new master)" : masterLabel },
-            new() { Field = "Implement Code", Before = "-", After = "Auto-generated (IMP-XXXX)" },
+            new() { Field = "Category", Before = "-", After = matchedMaster == null ? $"{masterLabel} (new)" : masterLabel },
+            new() { Field = "Quantity / Count", Before = "-", After = count.ToString() },
+            new() { Field = "Implement Code", Before = "-", After = codeText },
             new() { Field = "Ownership / Status", Before = "-", After = $"{ownership} / {status}" }
         };
         if (!string.IsNullOrWhiteSpace(imgSelection.Label))
-            changes.Add(new() { Field = "Saved Implement Photo", Before = "-", After = imgSelection.Label });
+            changes.Add(new() { Field = "Saved Photo", Before = "-", After = imgSelection.Label });
         if (!string.IsNullOrWhiteSpace(desc))
             changes.Add(new() { Field = "Notes", Before = "-", After = desc });
 
+        var summary = count > 1
+            ? $"Create {count} implements named '{effName}' ({masterLabel}, {ownership})"
+            : $"Create implement '{effName}' ({masterLabel}, {ownership})";
+
         return await PersistProposalAsync(
-            permissions, convId, tool, "ImplementAsset", null, effName,
-            $"Create implement asset '{effName}' (Master: {masterLabel}, {ownership})",
+            permissions, convId, tool, "ImplementAsset", null, count > 1 ? $"{effName} × {count}" : effName,
+            summary,
             payload, changes, ct);
+    }
+
+    private async Task<AiWritePreviewOutcome> PrepareCreateImplementsBatchAsync(
+        AiPermissionSnapshot permissions, long convId, AiToolDescriptor tool, Dictionary<string, object?> args, CancellationToken ct)
+    {
+        if (!args.TryGetValue("items", out var rawItemsObj) || rawItemsObj == null)
+            return ValidationError("No implement cards supplied.");
+
+        var rawList = ExtractItemDictionaries(rawItemsObj);
+        if (rawList.Count == 0)
+            return ValidationError("Please add at least one implement card.");
+        if (rawList.Count > 10)
+            return ValidationError("Maximum 10 implement cards can be submitted at once.");
+
+        var masters = (await _implementMasterService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 }, null, true, ct))
+            .Data?.Items ?? Array.Empty<ImplementationMasterDto>();
+        var types = (await _vehicleTypeService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<VehicleTypeResponseDto>();
+
+        var payloadItems = new List<object>();
+        var changes = new List<AiFieldDiffDto>();
+        var totalAssets = 0;
+
+        for (var idx = 0; idx < rawList.Count; idx++)
+        {
+            var row = rawList[idx];
+            var categoryName = AiSecurityHelper.TryGetString(row, "implementCategory");
+            var implName = AiSecurityHelper.TryGetString(row, "implementName");
+            if (string.IsNullOrWhiteSpace(implName) && string.IsNullOrWhiteSpace(categoryName))
+                return ValidationError($"Implement card #{idx + 1}: Category or Name is required.");
+
+            var effCategory = !string.IsNullOrWhiteSpace(categoryName) ? categoryName.Trim() : implName!.Trim();
+            var effName = !string.IsNullOrWhiteSpace(implName) ? implName.Trim() : effCategory;
+            var compatType = AiSecurityHelper.TryGetString(row, "compatibleVehicleType") ?? "Tractor";
+            var ownership = Enum.TryParse<OwnerShipType>(AiSecurityHelper.TryGetString(row, "ownershipType"), true, out var ow) ? ow : OwnerShipType.Own;
+            var status = Enum.TryParse<Status>(AiSecurityHelper.TryGetString(row, "status"), true, out var st) ? st : Status.Active;
+            var count = (int)Math.Clamp(AiSecurityHelper.TryGetLong(row, "count") ?? 1, 1, 20);
+            var desc = AiSecurityHelper.TryGetString(row, "description");
+            var imageMediaId = AiSecurityHelper.TryGetLong(row, "imageMediaAssetId");
+            var imageUrl = AiSecurityHelper.TryGetString(row, "imageUrl");
+            var imageMode = AiSecurityHelper.TryGetString(row, "imageSelectionMode") ?? "original";
+
+            totalAssets += count;
+            if (totalAssets > 20)
+                return ValidationError("Maximum 20 total implement assets can be created per confirmation.");
+
+            var matchedMaster = masters.FirstOrDefault(m => string.Equals(m.ImplementationName, effCategory, StringComparison.OrdinalIgnoreCase))
+                                ?? masters.FirstOrDefault(m => AiAssetNameMatcher.MatchMasterName(m.ImplementationName, effCategory, AiAssetNameMatcher.ImplementAliases));
+
+            if (matchedMaster == null && !permissions.HasPermission("implementation_masters", "Create"))
+            {
+                return new AiWritePreviewOutcome(false, true, false,
+                    $"Permission denied: missing 'implementation_masters:Create' to add master '{effCategory}' (card #{idx + 1}).",
+                    null, new());
+            }
+
+            var imgSelection = await ResolveOnboardingImageSelectionAsync(permissions, imageMediaId, imageUrl, imageMode, ct);
+            if (imgSelection.Error != null)
+                return ValidationError($"Card #{idx + 1}: {imgSelection.Error}");
+
+            var compatVtId = types.FirstOrDefault(t => AiAssetNameMatcher.MatchMasterName(t.TypeName, compatType))?.VehicleTypeId;
+            var masterLabel = matchedMaster?.ImplementationName ?? effCategory;
+
+            payloadItems.Add(new
+            {
+                ImplementMasterId = matchedMaster?.ImplementationMasterId,
+                ImplementCategory = masterLabel,
+                AutoCreateMaster = matchedMaster == null,
+                CompatibleVehicleTypeId = compatVtId,
+                Name = effName,
+                OwnershipType = (int)ownership,
+                Status = (int)status,
+                Count = count,
+                ImageMediaAssetId = imgSelection.MediaAssetId,
+                ImageUrl = imgSelection.ExternalImageUrl,
+                Description = desc
+            });
+
+            var masterNote = matchedMaster == null ? $"{masterLabel} [new master]" : masterLabel;
+            var photoNote = string.IsNullOrWhiteSpace(imgSelection.Label) ? "No photo" : imgSelection.Label;
+            changes.Add(new AiFieldDiffDto
+            {
+                Field = $"Card #{idx + 1} (×{count})",
+                Before = "-",
+                After = $"{effName} · {masterNote} · {ownership} · {photoNote}"
+            });
+        }
+
+        changes.Add(new AiFieldDiffDto
+        {
+            Field = "Total Assets to Create",
+            Before = "-",
+            After = $"{totalAssets} implement(s) — unique IMP codes auto-generated"
+        });
+
+        var payload = new { Items = payloadItems };
+        return await PersistProposalAsync(
+            permissions,
+            convId,
+            tool,
+            "ImplementAssetBatch",
+            null,
+            $"{rawList.Count} card(s) / {totalAssets} implement(s)",
+            $"Create {totalAssets} implement asset(s) across {rawList.Count} card(s) with auto-generated unique Implement Codes",
+            payload,
+            changes,
+            ct);
+    }
+
+    private static List<Dictionary<string, object?>> ExtractItemDictionaries(object rawItemsObj)
+    {
+        var result = new List<Dictionary<string, object?>>();
+        if (rawItemsObj is System.Text.Json.JsonElement je && je.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (var elem in je.EnumerateArray())
+            {
+                if (elem.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in elem.EnumerateObject())
+                    dict[p.Name] = p.Value;
+                result.Add(dict);
+            }
+            return result;
+        }
+        if (rawItemsObj is IEnumerable<Dictionary<string, object?>> dicts)
+        {
+            return dicts.Select(d => new Dictionary<string, object?>(d, StringComparer.OrdinalIgnoreCase)).ToList();
+        }
+        if (rawItemsObj is System.Collections.IEnumerable seq)
+        {
+            foreach (var entry in seq)
+            {
+                if (entry is Dictionary<string, object?> d)
+                    result.Add(new Dictionary<string, object?>(d, StringComparer.OrdinalIgnoreCase));
+            }
+        }
+        return result;
     }
 
     private async Task<(long? MediaAssetId, string? ExternalImageUrl, string? Label, string? Error)> ResolveOnboardingImageSelectionAsync(

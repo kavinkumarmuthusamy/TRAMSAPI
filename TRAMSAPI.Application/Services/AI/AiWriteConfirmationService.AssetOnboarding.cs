@@ -215,46 +215,150 @@ public partial class AiWriteConfirmationService
 
             case "create_implement":
             {
-                var masterId = AiSecurityHelper.TryGetLong(args, "ImplementMasterId");
-                if ((!masterId.HasValue || masterId.Value <= 0) && AiSecurityHelper.TryGetBool(args, "AutoCreateMaster") == true)
+                var masterCache = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                return await ExecuteSingleImplementCardAsync(perms, args, masterCache, ct);
+            }
+
+            case "create_implements_batch":
+            {
+                if (!args.TryGetValue("Items", out var rawItemsObj) || rawItemsObj == null)
+                    return new(false, ServiceErrorType.Validation, "No implement batch items provided.", null, null, null);
+
+                var rows = ExtractJsonObjectList(rawItemsObj);
+                if (rows.Count == 0)
+                    return new(false, ServiceErrorType.Validation, "Implement batch is empty.", null, null, null);
+
+                var masterCache = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                var createdItems = new List<ImplementAssetDto>();
+                var labels = new List<string>();
+
+                foreach (var row in rows)
                 {
-                    if (!perms.HasPermission("implementation_masters", "Create"))
-                        return new(false, ServiceErrorType.Forbidden, "Permission denied: missing 'implementation_masters:Create'.", null, null, null);
-                    var masterRes = await _implementMasterService.CreateAsync(perms.TenantId, perms.UserId, new CreateImplementationMasterRequest
+                    var cardRes = await ExecuteSingleImplementCardAsync(perms, row, masterCache, ct);
+                    if (!cardRes.IsSuccess)
+                        return cardRes;
+
+                    if (cardRes.Data is IEnumerable<ImplementAssetDto> many)
                     {
-                        TenantId = perms.TenantId,
-                        VehicleTypeId = AiSecurityHelper.TryGetLong(args, "CompatibleVehicleTypeId"),
-                        ImplementationName = AiSecurityHelper.TryGetString(args, "ImplementCategory") ?? "Implement",
-                        IsActive = true
-                    }, ct);
-                    if (!masterRes.Success || masterRes.Data == null)
-                        return new(false, masterRes.ErrorType, masterRes.Message ?? "Unable to create implementation master.", null, null, masterRes.Errors);
-                    masterId = masterRes.Data.ImplementationMasterId;
+                        foreach (var item in many)
+                        {
+                            createdItems.Add(item);
+                            labels.Add($"{item.Name ?? "Implement"} [{item.ImplementCode}]");
+                        }
+                    }
+                    else if (cardRes.Data is ImplementAssetDto single)
+                    {
+                        createdItems.Add(single);
+                        labels.Add($"{single.Name ?? "Implement"} [{single.ImplementCode}]");
+                    }
                 }
 
-                var mediaId = AiSecurityHelper.TryGetLong(args, "ImageMediaAssetId");
-                var extImgUrl = AiSecurityHelper.TryGetString(args, "ImageUrl");
-                var (photoInput, fallbackUrl, backingStream) = await ResolvePermanentAssetPhotoAsync(perms, mediaId, extImgUrl, "implement-photo.jpg", ct);
-                using (backingStream)
-                {
-                    var owInt = (int)(AiSecurityHelper.TryGetLong(args, "OwnershipType") ?? (long)OwnerShipType.Own);
-                    var stInt = (int)(AiSecurityHelper.TryGetLong(args, "Status") ?? (long)Status.Active);
-                    var r = await _implementAssetService.CreateAsync(perms.TenantId, perms.UserId, new CreateImplementAssetRequest
-                    {
-                        TenantId = perms.TenantId,
-                        ImplementMasterId = masterId,
-                        Name = AiSecurityHelper.TryGetString(args, "Name"),
-                        OwnershipType = Enum.IsDefined(typeof(OwnerShipType), owInt) ? (OwnerShipType)owInt : OwnerShipType.Own,
-                        Status = Enum.IsDefined(typeof(Status), stInt) ? (Status)stInt : Status.Active,
-                        ImageUrl = photoInput == null ? fallbackUrl : null,
-                        Description = AiSecurityHelper.TryGetString(args, "Description")
-                    }, photoInput, ct);
-                    return new(r.Success, r.ErrorType, r.Message, r.Data?.ImplementAssetId, r.Data, r.Errors);
-                }
+                var msg = $"Created {createdItems.Count} implement asset(s): {string.Join(", ", labels)}";
+                return new(true, ServiceErrorType.None, msg, createdItems.FirstOrDefault()?.ImplementAssetId, createdItems, null);
             }
 
             default:
                 return new(false, ServiceErrorType.Validation, $"Unsupported tool '{toolName}'.", null, null, null);
         }
+    }
+
+    private async Task<ExecutionOutcome> ExecuteSingleImplementCardAsync(
+        AiPermissionSnapshot perms,
+        Dictionary<string, object?> args,
+        Dictionary<string, long> masterCache,
+        CancellationToken ct)
+    {
+        var masterId = AiSecurityHelper.TryGetLong(args, "ImplementMasterId");
+        var catLabel = (AiSecurityHelper.TryGetString(args, "ImplementCategory") ?? "Implement").Trim();
+        if ((!masterId.HasValue || masterId.Value <= 0) && masterCache.TryGetValue(catLabel, out var cachedMasterId))
+        {
+            masterId = cachedMasterId;
+        }
+        else if ((!masterId.HasValue || masterId.Value <= 0) && AiSecurityHelper.TryGetBool(args, "AutoCreateMaster") == true)
+        {
+            if (!perms.HasPermission("implementation_masters", "Create"))
+                return new(false, ServiceErrorType.Forbidden, "Permission denied: missing 'implementation_masters:Create'.", null, null, null);
+            var masterRes = await _implementMasterService.CreateAsync(perms.TenantId, perms.UserId, new CreateImplementationMasterRequest
+            {
+                TenantId = perms.TenantId,
+                VehicleTypeId = AiSecurityHelper.TryGetLong(args, "CompatibleVehicleTypeId"),
+                ImplementationName = catLabel,
+                IsActive = true
+            }, ct);
+            if (!masterRes.Success || masterRes.Data == null)
+                return new(false, masterRes.ErrorType, masterRes.Message ?? "Unable to create implementation master.", null, null, masterRes.Errors);
+            masterId = masterRes.Data.ImplementationMasterId;
+            masterCache[catLabel] = masterId.Value;
+        }
+        else if (masterId.HasValue && masterId.Value > 0)
+        {
+            masterCache[catLabel] = masterId.Value;
+        }
+
+        var count = (int)Math.Clamp(AiSecurityHelper.TryGetLong(args, "Count") ?? 1, 1, 20);
+        var mediaId = AiSecurityHelper.TryGetLong(args, "ImageMediaAssetId");
+        var extImgUrl = AiSecurityHelper.TryGetString(args, "ImageUrl");
+        var (photoInput, fallbackUrl, backingStream) = await ResolvePermanentAssetPhotoAsync(perms, mediaId, extImgUrl, "implement-photo.jpg", ct);
+        using (backingStream)
+        {
+            var owInt = (int)(AiSecurityHelper.TryGetLong(args, "OwnershipType") ?? (long)OwnerShipType.Own);
+            var stInt = (int)(AiSecurityHelper.TryGetLong(args, "Status") ?? (long)Status.Active);
+            var owEnum = Enum.IsDefined(typeof(OwnerShipType), owInt) ? (OwnerShipType)owInt : OwnerShipType.Own;
+            var stEnum = Enum.IsDefined(typeof(Status), stInt) ? (Status)stInt : Status.Active;
+            var displayName = AiSecurityHelper.TryGetString(args, "Name");
+            var desc = AiSecurityHelper.TryGetString(args, "Description");
+
+            var createdList = new List<ImplementAssetDto>(count);
+            string? reusableImageUrl = fallbackUrl;
+
+            for (var copy = 0; copy < count; copy++)
+            {
+                var useFile = copy == 0 ? photoInput : null;
+                var r = await _implementAssetService.CreateAsync(perms.TenantId, perms.UserId, new CreateImplementAssetRequest
+                {
+                    TenantId = perms.TenantId,
+                    ImplementMasterId = masterId,
+                    Name = displayName,
+                    OwnershipType = owEnum,
+                    Status = stEnum,
+                    ImageUrl = useFile == null ? reusableImageUrl : null,
+                    Description = desc
+                }, useFile, ct);
+
+                if (!r.Success || r.Data == null)
+                    return new(false, r.ErrorType, r.Message ?? "Failed creating implement asset.", createdList.FirstOrDefault()?.ImplementAssetId, createdList.Count > 0 ? createdList : null, r.Errors);
+
+                if (copy == 0 && !string.IsNullOrWhiteSpace(r.Data.ImageUrl))
+                    reusableImageUrl = r.Data.ImageUrl;
+
+                createdList.Add(r.Data);
+            }
+
+            if (createdList.Count == 1)
+            {
+                var one = createdList[0];
+                return new(true, ServiceErrorType.None, $"Created implement '{one.Name}' [{one.ImplementCode}].", one.ImplementAssetId, one, null);
+            }
+
+            var codeList = string.Join(", ", createdList.Select(x => x.ImplementCode));
+            return new(true, ServiceErrorType.None, $"Created {createdList.Count} implements '{displayName}' ({codeList}).", createdList[0].ImplementAssetId, createdList, null);
+        }
+    }
+
+    private static List<Dictionary<string, object?>> ExtractJsonObjectList(object rawItemsObj)
+    {
+        var result = new List<Dictionary<string, object?>>();
+        if (rawItemsObj is System.Text.Json.JsonElement je && je.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            foreach (var elem in je.EnumerateArray())
+            {
+                if (elem.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+                foreach (var p in elem.EnumerateObject())
+                    dict[p.Name] = p.Value;
+                result.Add(dict);
+            }
+        }
+        return result;
     }
 }

@@ -370,6 +370,9 @@ public class AiEngineMeterResponseDto
     [JsonPropertyName("catalog_image_candidates")]
     public List<string> CatalogImageCandidates { get; set; } = new();
 
+    [JsonPropertyName("detected_items")]
+    public List<AiEngineDetectedImplementItemDto> DetectedItems { get; set; } = new();
+
     [JsonPropertyName("bill_amount")]
     public decimal? BillAmount { get; set; }
 
@@ -435,4 +438,34 @@ public class AiEngineMeterResponseDto
 
     [JsonPropertyName("usage")]
     public AiEngineUsageDto Usage { get; set; } = new();
+}
+
+public class AiEngineDetectedImplementItemDto
+{
+    [JsonPropertyName("image_index")]
+    public int ImageIndex { get; set; }
+
+    [JsonPropertyName("implement_category")]
+    public string? ImplementCategory { get; set; }
+
+    [JsonPropertyName("implement_name")]
+    public string? ImplementName { get; set; }
+
+    [JsonPropertyName("compatible_vehicle_type")]
+    public string? CompatibleVehicleType { get; set; }
+
+    [JsonPropertyName("ownership_type")]
+    public string? OwnershipType { get; set; }
+
+    [JsonPropertyName("description")]
+    public string? Description { get; set; }
+
+    [JsonPropertyName("default_count")]
+    public int DefaultCount { get; set; } = 1;
+
+    [JsonPropertyName("catalog_image_url")]
+    public string? CatalogImageUrl { get; set; }
+
+    [JsonPropertyName("catalog_image_candidates")]
+    public List<string> CatalogImageCandidates { get; set; } = new();
 }

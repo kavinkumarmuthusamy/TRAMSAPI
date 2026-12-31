@@ -22,6 +22,7 @@ public class AiMeterAnalyzeResponseDto
     public string? OriginalStorageUrl { get; set; }
     public string? CatalogImageUrl { get; set; }
     public List<string> CatalogImageCandidates { get; set; } = new();
+    public List<AiDetectedImplementItemDto> DetectedItems { get; set; } = new();
     public int PrimaryImageIndex { get; set; }
     public List<AiAnalyzedImagePreviewDto> ImagePreviews { get; set; } = new();
     public string MeterType { get; set; } = "unknown";
@@ -125,6 +126,44 @@ public class AiMeterPrepareSaveRequestDto
     public string? ImplementCategory { get; set; }
     public string? ImplementName { get; set; }
     public string? CompatibleVehicleType { get; set; }
+
+    [Range(1, 20)]
+    public int? Count { get; set; }
+
+    public List<AiImplementBatchItemRequestDto>? BatchImplements { get; set; }
+    public string? Notes { get; set; }
+}
+
+public class AiDetectedImplementItemDto
+{
+    public int ImageIndex { get; set; }
+    public string? ImplementCategory { get; set; }
+    public string? ImplementName { get; set; }
+    public string? CompatibleVehicleType { get; set; }
+    public string? OwnershipType { get; set; }
+    public string? Description { get; set; }
+    public int DefaultCount { get; set; } = 1;
+    public string? CatalogImageUrl { get; set; }
+    public List<string> CatalogImageCandidates { get; set; } = new();
+}
+
+public class AiImplementBatchItemRequestDto
+{
+    public string? ImplementCategory { get; set; }
+    public string? ImplementName { get; set; }
+    public string? CompatibleVehicleType { get; set; }
+    public string? OwnershipType { get; set; }
+    public string? VehicleStatus { get; set; }
+
+    [Range(1, 20)]
+    public int Count { get; set; } = 1;
+
+    public long? SelectedMediaAssetId { get; set; }
+    public string? ImageSelectionMode { get; set; }
+
+    [StringLength(500)]
+    public string? ImageUrl { get; set; }
+
     public string? Notes { get; set; }
 }
 

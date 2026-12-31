@@ -310,7 +310,7 @@ public class TramsAiAssetOnboardingTests
 
         Assert.True(prepareRes.Success, prepareRes.Message);
         Assert.Equal("create_implement", prepareRes.Data!.ToolName);
-        Assert.Contains(prepareRes.Data.Changes, c => c.Field == "Implementation Master" && c.After == "Rotavator");
+        Assert.Contains(prepareRes.Data.Changes, c => c.Field == "Category" && c.After == "Rotavator");
 
         var confirmRes = await confirmSvc.ConfirmAsync(
             100, 1001, false, new[] { "FleetAdmin" },
@@ -445,5 +445,73 @@ public class TramsAiAssetOnboardingTests
             new() { ["query"] = "TN36AT4609", ["vehicleNumber"] = "TN36AT4609" });
         Assert.True(toolRes.Succeeded);
         Assert.Contains("Gobichettipalayam", toolRes.OutputJson);
+    }
+
+    [Fact]
+    public async Task CreateImplement_WithCount_And_Batch_AutoGeneratesUniqueCodes()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+        await GrantAssetPermissionsAsync(harness, "implements", "implementation_masters");
+
+        harness.CurrentUser.ActAs(100, 1001, "Karthik Admin", "FleetAdmin");
+        var perms = await harness.GetService<IAiPermissionChecker>()
+            .GetLivePermissionsAsync(100, 1001, false, new[] { "FleetAdmin" });
+        Assert.NotNull(perms);
+        var meterSvc = harness.GetService<IAiMeterService>();
+        var confirmSvc = harness.GetService<IAiWriteConfirmationService>();
+
+        // 1. Single implement with count = 3 creates 3 unique records sharing name/ownership
+        var singlePrep = await meterSvc.PrepareSavePreviewAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            new AiMeterPrepareSaveRequestDto
+            {
+                TargetAction = "create_implement",
+                ImplementCategory = "Spring Cultivator",
+                ImplementName = "Spring Kalappai",
+                CompatibleVehicleType = "Tractor",
+                OwnershipType = "Own",
+                Count = 3
+            });
+        Assert.True(singlePrep.Success, singlePrep.Message);
+        Assert.Contains(singlePrep.Data!.Changes, c => c.Field == "Quantity / Count" && c.After == "3");
+
+        var singleConf = await confirmSvc.ConfirmAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            singlePrep.Data.ProposalId, singlePrep.Data.ConfirmationToken!);
+        Assert.True(singleConf.Success, singleConf.Message);
+
+        var springAssets = await harness.Db.ImplementAssets.IgnoreQueryFilters()
+            .Where(a => a.TenantId == 100 && a.Name == "Spring Kalappai")
+            .ToListAsync();
+        Assert.Equal(3, springAssets.Count);
+        Assert.Equal(3, springAssets.Select(a => a.ImplementCode).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        // 2. Multi-card batch (1 + 1 + 2 = 4) creates 4 unique implement records cleanly
+        var batchPrep = await meterSvc.PrepareSavePreviewAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            new AiMeterPrepareSaveRequestDto
+            {
+                TargetAction = "create_implements_batch",
+                BatchImplements = new List<AiImplementBatchItemRequestDto>
+                {
+                    new() { ImplementCategory = "Kalappai", ImplementName = "3 Tyne Kalappai", OwnershipType = "Own", Count = 1 },
+                    new() { ImplementCategory = "Rotavator", ImplementName = "Gear Drive Rotavator", OwnershipType = "Own", Count = 1 },
+                    new() { ImplementCategory = "Trailer", ImplementName = "Hydraulic Trailer", OwnershipType = "Rental", Count = 2 },
+                }
+            });
+        Assert.True(batchPrep.Success, batchPrep.Message);
+        Assert.Contains(batchPrep.Data!.Changes, c => c.Field == "Total Assets to Create" && c.After!.StartsWith("4"));
+
+        var batchConf = await confirmSvc.ConfirmAsync(
+            100, 1001, false, new[] { "FleetAdmin" },
+            batchPrep.Data.ProposalId, batchPrep.Data.ConfirmationToken!);
+        Assert.True(batchConf.Success, batchConf.Message);
+
+        var allCreated = await harness.Db.ImplementAssets.IgnoreQueryFilters()
+            .Where(a => a.TenantId == 100)
+            .ToListAsync();
+        Assert.True(allCreated.Count >= 7);
+        Assert.Equal(allCreated.Count, allCreated.Select(a => a.ImplementCode).Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 }

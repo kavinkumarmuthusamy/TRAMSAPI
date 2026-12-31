@@ -134,6 +134,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "create_salary_config" => await PrepareCreateSalaryConfigAsync(permissions, conversationId, tool, arguments, ct),
             "create_vehicle" => await PrepareCreateVehicleAsync(permissions, conversationId, tool, arguments, ct),
             "create_implement" => await PrepareCreateImplementAsync(permissions, conversationId, tool, arguments, ct),
+            "create_implements_batch" => await PrepareCreateImplementsBatchAsync(permissions, conversationId, tool, arguments, ct),
             _ => new AiWritePreviewOutcome(false, false, false, $"No preview handler for '{toolName}'.", null, new())
         };
 

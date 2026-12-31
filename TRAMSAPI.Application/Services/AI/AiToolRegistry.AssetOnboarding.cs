@@ -30,19 +30,33 @@ public partial class AiToolRegistry
             }, "vehicleNumber")),
 
         new("create_implement",
-            "Propose creating a new implement asset (e.g. Rotavator, Kalappai, Spring Cultivator, Trailer) from uploaded photo(s) or chat details and attaching the chosen Studio or Original image (requires user confirmation).",
+            "Propose creating 1 or more implement assets of the same type (e.g. Rotavator, Kalappai, Spring Cultivator, Trailer) with auto-generated unique ImplementCode per item (requires user confirmation).",
             true, false, "implements", "Create",
             Schema(new()
             {
                 ["implementCategory"] = Prop("string", "Implementation master category e.g. Rotavator, Kalappai, Spring Cultivator, Trailer"),
-                ["implementName"] = Prop("string", "Display name e.g. SV Gear Drive Rotavator, 3 Tyne Kalappai, Private Carrier Trailer"),
+                ["implementName"] = Prop("string", "Display name e.g. Gear Drive Rotavator, 3 Tyne Kalappai, Spring Cultivator"),
                 ["compatibleVehicleType"] = Prop("string", "Compatible vehicle type e.g. Tractor (used if master is created)"),
                 ["ownershipType"] = Prop("string", "Own, Rental, or Lease (default Own)"),
                 ["status"] = Prop("string", "Active, Available, Maintenance, or Inactive (default Active)"),
-                ["imageMediaAssetId"] = Prop("integer", "Optional uploaded AI mediaAssetId (studio cutout or original) to save permanently against this implement"),
-                ["imageSelectionMode"] = Prop("string", "studio (background removed & centered) or original"),
+                ["count"] = Prop("integer", "Number of identical implement records to create (1 to 20, default 1; each gets an auto-generated code)"),
+                ["imageMediaAssetId"] = Prop("integer", "Optional uploaded AI mediaAssetId to save permanently against this implement"),
+                ["imageUrl"] = Prop("string", "Optional HTTPS catalog photo URL"),
+                ["imageSelectionMode"] = Prop("string", "catalog or original"),
                 ["description"] = Prop("string", "Optional specs/notes")
             }, "implementName")),
+
+        new("create_implements_batch",
+            "Propose creating multiple distinct implement assets in one confirmation card, each with its own count (1 to 20) and photo; every created asset receives an auto-generated unique ImplementCode.",
+            true, false, "implements", "Create",
+            Schema(new()
+            {
+                ["items"] = new Dictionary<string, object>
+                {
+                    ["type"] = "array",
+                    ["description"] = "List of implement cards (1 to 10 cards, max 20 total assets created)"
+                }
+            }, "items")),
 
         new("enrich_asset_specs",
             "Decode an Indian vehicle plate (state, RTO office, plate color -> EV/Commercial/Rental), identify Brand/Model/Fuel (including joined fuels like Petrol + CNG or EV) across 3rd-party AI + fleet KB, and collect all missing specs from even a single clue.",
