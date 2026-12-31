@@ -188,6 +188,7 @@ public class AiAssetEnrichService : IAiAssetEnrichService
             SuggestedPrompts = engineRes.SuggestedPrompts,
             CatalogImageUrl = engineRes.CatalogImageUrl,
             CatalogImageCandidates = engineRes.CatalogImageCandidates ?? new List<string>(),
+            CatalogWithVehicleCandidates = engineRes.CatalogWithVehicleCandidates ?? new List<string>(),
             VinDecoded = engineRes.VinDecoded,
             KnowledgeSummary = engineRes.KnowledgeSummary,
             ExistingVehicleId = existingVehicleId,

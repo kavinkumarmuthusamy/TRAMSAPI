@@ -239,6 +239,12 @@ public partial class AiMeterService
             OriginalStorageUrl = primaryOrigUrl,
             CatalogImageUrl = catalogUrl,
             CatalogImageCandidates = candidates,
+            CatalogWithVehicleCandidates = (engineRes.CatalogWithVehicleCandidates ?? new List<string>())
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(4)
+                .ToList(),
             DetectedItems = (engineRes.DetectedItems ?? new List<AiEngineDetectedImplementItemDto>())
                 .Select(d => new AiDetectedImplementItemDto
                 {
@@ -250,7 +256,8 @@ public partial class AiMeterService
                     Description = d.Description,
                     DefaultCount = Math.Clamp(d.DefaultCount, 1, 20),
                     CatalogImageUrl = d.CatalogImageUrl,
-                    CatalogImageCandidates = d.CatalogImageCandidates ?? new List<string>()
+                    CatalogImageCandidates = d.CatalogImageCandidates ?? new List<string>(),
+                    CatalogWithVehicleCandidates = d.CatalogWithVehicleCandidates ?? new List<string>()
                 })
                 .ToList(),
             PrimaryImageIndex = primaryIdx,

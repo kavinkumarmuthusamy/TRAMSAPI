@@ -133,6 +133,9 @@ public class AiEngineAssetEnrichResponseDto
     [JsonPropertyName("catalog_image_candidates")]
     public List<string> CatalogImageCandidates { get; set; } = new();
 
+    [JsonPropertyName("catalog_with_vehicle_candidates")]
+    public List<string> CatalogWithVehicleCandidates { get; set; } = new();
+
     [JsonPropertyName("vin_decoded")]
     public Dictionary<string, string>? VinDecoded { get; set; }
 
@@ -199,6 +202,7 @@ public class AiAssetEnrichResponseDto
     public List<string> SuggestedPrompts { get; set; } = new();
     public string? CatalogImageUrl { get; set; }
     public List<string> CatalogImageCandidates { get; set; } = new();
+    public List<string> CatalogWithVehicleCandidates { get; set; } = new();
     public Dictionary<string, string>? VinDecoded { get; set; }
     public string? KnowledgeSummary { get; set; }
     public long? ExistingVehicleId { get; set; }

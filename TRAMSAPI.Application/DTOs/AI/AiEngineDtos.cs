@@ -370,6 +370,9 @@ public class AiEngineMeterResponseDto
     [JsonPropertyName("catalog_image_candidates")]
     public List<string> CatalogImageCandidates { get; set; } = new();
 
+    [JsonPropertyName("catalog_with_vehicle_candidates")]
+    public List<string> CatalogWithVehicleCandidates { get; set; } = new();
+
     [JsonPropertyName("detected_items")]
     public List<AiEngineDetectedImplementItemDto> DetectedItems { get; set; } = new();
 
@@ -468,4 +471,7 @@ public class AiEngineDetectedImplementItemDto
 
     [JsonPropertyName("catalog_image_candidates")]
     public List<string> CatalogImageCandidates { get; set; } = new();
+
+    [JsonPropertyName("catalog_with_vehicle_candidates")]
+    public List<string> CatalogWithVehicleCandidates { get; set; } = new();
 }

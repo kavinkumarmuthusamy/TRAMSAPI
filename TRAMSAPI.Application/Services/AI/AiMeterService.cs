@@ -186,6 +186,17 @@ public partial class AiMeterService : IAiMeterService
         if (!preview.Succeeded || preview.Proposal == null)
             return ServiceResult<AiActionProposalDto>.BadRequest(preview.ErrorMessage ?? "Could not prepare save preview.");
 
+        await _aiRepo.AddMessageAsync(new AiMessage
+        {
+            ConversationId = conversationId,
+            TenantId = tenantId,
+            UserId = userId,
+            Role = "assistant",
+            Content = $"Prepared review: {preview.Proposal.Summary}",
+            Language = "en",
+            CreatedAt = DateTime.UtcNow
+        }, ct);
+
         return ServiceResult<AiActionProposalDto>.Ok(preview.Proposal);
     }
 }

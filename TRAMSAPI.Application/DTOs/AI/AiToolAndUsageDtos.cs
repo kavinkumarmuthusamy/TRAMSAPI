@@ -22,6 +22,7 @@ public class AiMeterAnalyzeResponseDto
     public string? OriginalStorageUrl { get; set; }
     public string? CatalogImageUrl { get; set; }
     public List<string> CatalogImageCandidates { get; set; } = new();
+    public List<string> CatalogWithVehicleCandidates { get; set; } = new();
     public List<AiDetectedImplementItemDto> DetectedItems { get; set; } = new();
     public int PrimaryImageIndex { get; set; }
     public List<AiAnalyzedImagePreviewDto> ImagePreviews { get; set; } = new();
@@ -145,6 +146,7 @@ public class AiDetectedImplementItemDto
     public int DefaultCount { get; set; } = 1;
     public string? CatalogImageUrl { get; set; }
     public List<string> CatalogImageCandidates { get; set; } = new();
+    public List<string> CatalogWithVehicleCandidates { get; set; } = new();
 }
 
 public class AiImplementBatchItemRequestDto
