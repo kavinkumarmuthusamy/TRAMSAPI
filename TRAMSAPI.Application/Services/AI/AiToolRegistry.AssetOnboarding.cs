@@ -54,7 +54,24 @@ public partial class AiToolRegistry
                 ["items"] = new Dictionary<string, object>
                 {
                     ["type"] = "array",
-                    ["description"] = "List of implement cards (1 to 10 cards, max 20 total assets created)"
+                    ["description"] = "List of implement cards (1 to 10 cards, max 20 total assets created)",
+                    ["items"] = new Dictionary<string, object>
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new Dictionary<string, object>
+                        {
+                            ["implementCategory"] = Prop("string", "Implementation master category e.g. Rotavator, Kalappai, Spring Cultivator"),
+                            ["implementName"] = Prop("string", "Display name for this implement card"),
+                            ["compatibleVehicleType"] = Prop("string", "Compatible vehicle type e.g. Tractor"),
+                            ["ownershipType"] = Prop("string", "Own, Rental, or Lease (default Own)"),
+                            ["status"] = Prop("string", "Active, Available, Maintenance, or Inactive (default Active)"),
+                            ["count"] = Prop("integer", "Number of identical implement records to create (1 to 20, default 1)"),
+                            ["imageMediaAssetId"] = Prop("integer", "Optional uploaded AI mediaAssetId to save permanently"),
+                            ["imageUrl"] = Prop("string", "Optional HTTPS catalog photo URL"),
+                            ["imageSelectionMode"] = Prop("string", "catalog or original"),
+                            ["description"] = Prop("string", "Optional specs or notes")
+                        }
+                    }
                 }
             }, "items")),
 

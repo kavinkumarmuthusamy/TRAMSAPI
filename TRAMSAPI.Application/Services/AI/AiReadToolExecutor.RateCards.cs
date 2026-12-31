@@ -175,11 +175,18 @@ public partial class AiReadToolExecutor
         var exactQ = fleet.Where(v => NormalizePlateForRateMatch(v.VehicleNumber) == qNorm).ToList();
         if (exactQ.Count > 0) return exactQ;
 
-        return fleet.Where(v =>
+        var plateMatched = fleet.Where(v =>
         {
             var vp = NormalizePlateForRateMatch(v.VehicleNumber);
             return vp.Length >= 4 && qNorm.Contains(vp);
         }).ToList();
+        if (plateMatched.Count > 0) return plateMatched;
+
+        return AiFuzzyEntityMatcher.FilterAndRank(
+            fleet,
+            query,
+            v => [v.VehicleNumber, v.BrandName, v.ModelName, v.TypeName],
+            maxResults: 10);
     }
 
     private static bool IsRateCardApplicableToVehicle(RateCardDto card, VehicleResponseDto vehicle)
@@ -212,7 +219,21 @@ public partial class AiReadToolExecutor
             return true;
 
         var tokens = query.Split([' ', '-', '_', ',', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return tokens.Length > 1 && tokens.All(tok => haystack.Contains(tok, StringComparison.OrdinalIgnoreCase));
+        if (tokens.Length > 1 && tokens.All(tok => haystack.Contains(tok, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        return AiFuzzyEntityMatcher.IsAnyMatch(
+            query,
+            [
+                card.RateCardName,
+                card.VehicleNumber,
+                card.VehicleTypeName,
+                card.ImplementationName,
+                card.ImplementCode,
+                card.ImplementName,
+                card.CustomerName,
+                card.Description
+            ]);
     }
 
     private static string BuildEmptyRateCardMessage(

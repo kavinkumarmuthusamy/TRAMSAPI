@@ -50,12 +50,26 @@ public partial class AiReadToolExecutor
             long? resolvedCustId = customerIdArg;
             if (!resolvedCustId.HasValue && !string.IsNullOrWhiteSpace(customerNameArg) && !permissions.IsDriverOnly)
             {
+                var custNeedle = customerNameArg.Trim();
                 var custRes = await _jobService.GetCustomersAsync(tid, new PaginationFilterDto
                 {
-                    TenantId = tid, Search = customerNameArg.Trim(), PageSize = 10
+                    TenantId = tid, Search = custNeedle, PageSize = 15
                 }, ct);
-                var matches = custRes.Data?.Items ?? Array.Empty<CustomerDropdownDto>();
-                var exact = matches.FirstOrDefault(c => string.Equals(c.Name, customerNameArg.Trim(), StringComparison.OrdinalIgnoreCase));
+                var matches = (custRes.Data?.Items ?? Array.Empty<CustomerDropdownDto>()).ToList();
+                if (matches.Count == 0)
+                {
+                    var allCustRes = await _jobService.GetCustomersAsync(tid, new PaginationFilterDto
+                    {
+                        TenantId = tid, PageSize = 150
+                    }, ct);
+                    matches = AiFuzzyEntityMatcher.FilterAndRank(
+                        allCustRes.Data?.Items ?? Array.Empty<CustomerDropdownDto>(),
+                        custNeedle,
+                        c => [c.Name, c.PhoneNo, c.Email],
+                        maxResults: 10);
+                }
+
+                var exact = matches.FirstOrDefault(c => string.Equals(c.Name, custNeedle, StringComparison.OrdinalIgnoreCase));
                 if (exact != null)
                     resolvedCustId = exact.UserId;
                 else if (matches.Count == 1)
@@ -79,11 +93,35 @@ public partial class AiReadToolExecutor
             }, ct);
             if (!res.Success || res.Data == null) continue;
 
-            var rows = unpaidOnly
-                ? res.Data.Items.Where(j => j.JobStatus != JobStatusType.Cancelled && j.BalanceAmount > 0.01m).ToList()
-                : res.Data.Items.ToList();
+            var sourceItems = res.Data.Items.ToList();
+            if (sourceItems.Count == 0 && !string.IsNullOrWhiteSpace(effectiveSearch))
+            {
+                var broadJobs = await _jobService.GetAllAsync(tid, new JobFilterDto
+                {
+                    TenantId = tid,
+                    VehicleId = vehicleId,
+                    DriverId = driverScope,
+                    CustomerId = resolvedCustId,
+                    FromDate = fromDate?.ToDateTime(TimeOnly.MinValue),
+                    ToDate = toDate?.ToDateTime(TimeOnly.MinValue),
+                    PageNumber = 1,
+                    PageSize = 150
+                }, ct);
+                if (broadJobs.Success && broadJobs.Data != null)
+                {
+                    sourceItems = AiFuzzyEntityMatcher.FilterAndRank(
+                        broadJobs.Data.Items,
+                        effectiveSearch,
+                        j => [j.JobKey, j.CustomerName, j.WorkLocation, j.VehicleSummary, j.CrewSummary],
+                        maxResults: unpaidOnly ? 50 : 15);
+                }
+            }
 
-            totalCount += unpaidOnly ? rows.Count : res.Data.TotalCount;
+            var rows = unpaidOnly
+                ? sourceItems.Where(j => j.JobStatus != JobStatusType.Cancelled && j.BalanceAmount > 0.01m).ToList()
+                : sourceItems;
+
+            totalCount += unpaidOnly ? rows.Count : (sourceItems.Count != res.Data.Items.Count ? rows.Count : res.Data.TotalCount);
             totalUnpaid += rows.Where(j => j.JobStatus != JobStatusType.Cancelled && j.BalanceAmount > 0.01m).Sum(j => j.BalanceAmount);
 
             foreach (var job in rows.Take(25 - allItems.Count))
@@ -149,7 +187,21 @@ public partial class AiReadToolExecutor
                 {
                     TenantId = tid, Search = customerName?.Trim(), PageNumber = 1, PageSize = 25
                 }, ct);
-                foreach (var c in custRes.Data?.Items ?? Array.Empty<CustomerDropdownDto>())
+                var found = (custRes.Data?.Items ?? Array.Empty<CustomerDropdownDto>()).ToList();
+                if (found.Count == 0 && !customerIdArg.HasValue && !string.IsNullOrWhiteSpace(customerName))
+                {
+                    var broadCust = await _jobService.GetCustomersAsync(tid, new PaginationFilterDto
+                    {
+                        TenantId = tid, PageNumber = 1, PageSize = 150
+                    }, ct);
+                    found = AiFuzzyEntityMatcher.FilterAndRank(
+                        broadCust.Data?.Items ?? Array.Empty<CustomerDropdownDto>(),
+                        customerName,
+                        c => [c.Name, c.PhoneNo, c.Email],
+                        maxResults: 10);
+                }
+
+                foreach (var c in found)
                 {
                     if (!customerIdArg.HasValue || c.UserId == customerIdArg.Value)
                         candidates.Add((tid, tName, c));
@@ -162,6 +214,16 @@ public partial class AiReadToolExecutor
             var selected = customerIdArg.HasValue
                 ? candidates[0]
                 : candidates.FirstOrDefault(x => string.Equals(x.Customer.Name, customerName?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            if (selected.Customer == null && candidates.Count > 1 && !string.IsNullOrWhiteSpace(customerName))
+            {
+                var ranked = candidates
+                    .Select(x => (Cand: x, Score: AiFuzzyEntityMatcher.BestScore(customerName, [x.Customer.Name, x.Customer.PhoneNo, x.Customer.Email])))
+                    .OrderByDescending(x => x.Score)
+                    .ToList();
+                if (ranked[0].Score >= 0.90 && ranked[0].Score - ranked[1].Score >= 0.12)
+                    selected = ranked[0].Cand;
+            }
 
             if (selected.Customer == null && candidates.Count > 1)
             {

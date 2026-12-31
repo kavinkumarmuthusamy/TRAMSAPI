@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TRAMSAPI.Application.DTOs.AI;
+using TRAMSAPI.Application.Services;
 using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Infrastructure.Repositories;
@@ -243,7 +244,8 @@ public partial class AiRepository
     {
         if (string.IsNullOrWhiteSpace(filter)) return true;
         var needle = filter.Trim();
-        return values.Any(v => !string.IsNullOrWhiteSpace(v) && v.Contains(needle, StringComparison.OrdinalIgnoreCase));
+        return values.Any(v => !string.IsNullOrWhiteSpace(v) && v.Contains(needle, StringComparison.OrdinalIgnoreCase))
+               || AiFuzzyEntityMatcher.IsAnyMatch(needle, candidates: values);
     }
 
     private static Dictionary<string, string> BuildAppliedFilters(AiUnifiedReportRequest req)

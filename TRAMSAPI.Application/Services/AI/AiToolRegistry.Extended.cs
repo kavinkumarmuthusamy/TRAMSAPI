@@ -15,6 +15,14 @@ public partial class AiToolRegistry
                 ["query"] = Prop("string", "Optional business name, tenant code, or email filter")
             })),
 
+        new("search_entities",
+            "Fuzzy search across permitted fleet entities (brands, vehicles, implements, drivers, clients/customers, and users) when the user gives a bare or misspelled name like 'saraj', 'sawraj', 'kavinkumar', 'kavein kumar', 'kavin', or 'kumar'.",
+            false, false, "ai_assistant", "View",
+            Schema(new()
+            {
+                ["query"] = Prop("string", "Name, brand, plate, implement, client, or driver keyword (fuzzy matched)")
+            }, "query")),
+
         new("search_users",
             "Search users filtered by roleName (Owner, Driver, Client/Customer, Loader/Unloader, Operator, Helper, Conductor, Developer) or keyword.",
             false, false, "settings", "View",

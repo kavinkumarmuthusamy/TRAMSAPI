@@ -64,6 +64,9 @@ public partial class AiReadToolExecutor
                 return WrapServiceResult(enrichRes);
             }
 
+            case "search_entities":
+                return await ExecuteSearchEntitiesAsync(permissions, arguments, query, ct);
+
             case "search_organizations":
             {
                 var tenantService = _serviceProvider.GetRequiredService<ITenantService>();
@@ -101,16 +104,19 @@ public partial class AiReadToolExecutor
                 var normalizedRoleFilter = NormalizeRoleFilter(roleName);
                 var isActive = AiSecurityHelper.TryGetBool(arguments, "isActive");
 
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     userService.GetAllAsync(tid, new UserFilterDto
                     {
                         TenantId = tid,
                         RoleName = normalizedRoleFilter,
                         IsActive = isActive,
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 20
-                    }, ct), ct);
+                        PageSize = size
+                    }, ct),
+                    u => new[] { u.Name, u.PhoneNo, u.Email, u.Address }.Concat(u.Roles.Select(r => r.RoleName)),
+                    ct,
+                    defaultPageSize: 20);
             }
 
             case "search_roles":
@@ -140,24 +146,28 @@ public partial class AiReadToolExecutor
                 if (!permissions.HasPermission(subMenu, "View"))
                     return (false, JsonSerializer.Serialize(new { error = $"Permission denied: '{subMenu}:View' is required." }));
 
-                PaginationFilterDto BuildMasterFilter(long tid) => new()
+                PaginationFilterDto BuildMasterFilter(long tid, string? q, int size) => new()
                 {
                     TenantId = tid,
-                    Search = query,
+                    Search = q,
                     PageNumber = 1,
-                    PageSize = 25
+                    PageSize = size
                 };
 
                 return masterType switch
                 {
-                    "categories" or "category" => await ExecuteScopedReadAsync(permissions, arguments,
-                        tid => _serviceProvider.GetRequiredService<IVehicleCategoryService>().GetAllAsync(tid, BuildMasterFilter(tid)), ct),
-                    "brands" or "brand" => await ExecuteScopedReadAsync(permissions, arguments,
-                        tid => _serviceProvider.GetRequiredService<IVehicleBrandService>().GetAllAsync(tid, BuildMasterFilter(tid)), ct),
-                    "fuel_types" or "fuel" => await ExecuteScopedReadAsync(permissions, arguments,
-                        tid => _serviceProvider.GetRequiredService<IFuelTypeService>().GetAllAsync(tid, BuildMasterFilter(tid)), ct),
-                    _ => await ExecuteScopedReadAsync(permissions, arguments,
-                        tid => _serviceProvider.GetRequiredService<IVehicleTypeService>().GetAllAsync(tid, BuildMasterFilter(tid)), ct)
+                    "categories" or "category" => await ExecuteFuzzyScopedReadAsync(permissions, arguments, query,
+                        (tid, q, size) => _serviceProvider.GetRequiredService<IVehicleCategoryService>().GetAllAsync(tid, BuildMasterFilter(tid, q, size)),
+                        c => [c.CategoryName, c.Description], ct, defaultPageSize: 25),
+                    "brands" or "brand" => await ExecuteFuzzyScopedReadAsync(permissions, arguments, query,
+                        (tid, q, size) => _serviceProvider.GetRequiredService<IVehicleBrandService>().GetAllAsync(tid, BuildMasterFilter(tid, q, size)),
+                        b => [b.BrandName, b.Description], ct, defaultPageSize: 25),
+                    "fuel_types" or "fuel" => await ExecuteFuzzyScopedReadAsync(permissions, arguments, query,
+                        (tid, q, size) => _serviceProvider.GetRequiredService<IFuelTypeService>().GetAllAsync(tid, BuildMasterFilter(tid, q, size)),
+                        f => [f.FuelName], ct, defaultPageSize: 25),
+                    _ => await ExecuteFuzzyScopedReadAsync(permissions, arguments, query,
+                        (tid, q, size) => _serviceProvider.GetRequiredService<IVehicleTypeService>().GetAllAsync(tid, BuildMasterFilter(tid, q, size)),
+                        t => [t.TypeName, t.CategoryName, t.Description], ct, defaultPageSize: 25)
                 };
             }
 
@@ -286,6 +296,112 @@ public partial class AiReadToolExecutor
             default:
                 return null;
         }
+    }
+
+    private async Task<(bool Succeeded, string OutputJson)> ExecuteSearchEntitiesAsync(
+        AiPermissionSnapshot permissions,
+        Dictionary<string, object?> arguments,
+        string? query,
+        CancellationToken ct)
+    {
+        var needle = (query ?? string.Empty).Trim();
+        if (needle.Length < 2)
+            return (true, JsonSerializer.Serialize(new { Items = Array.Empty<object>(), TotalCount = 0 }));
+
+        var targets = await ResolveTargetTenantsAsync(permissions, arguments, ct);
+        if (targets.Count == 0)
+            return (true, JsonSerializer.Serialize(new { Items = Array.Empty<object>(), TotalCount = 0 }));
+
+        var scored = new List<(double Score, object Row)>();
+
+        foreach (var (tid, tName) in targets)
+        {
+            var tenantTag = targets.Count > 1 || permissions.IsAllTenantsScope ? tName : null;
+
+            if (permissions.HasPermission("vehicle_brands", "View"))
+            {
+                var brandsRes = await _serviceProvider.GetRequiredService<IVehicleBrandService>()
+                    .GetAllAsync(tid, new PaginationFilterDto { TenantId = tid, PageNumber = 1, PageSize = 150 });
+                foreach (var b in brandsRes.Data?.Items ?? [])
+                {
+                    var s = AiFuzzyEntityMatcher.BestScore(needle, [b.BrandName, b.Description]);
+                    if (s >= AiFuzzyEntityMatcher.DefaultThreshold)
+                        scored.Add((s + 0.01, new { Type = "Brand", Id = b.VehicleBrandId, Title = b.BrandName, Subtitle = b.StatusLabel, TenantName = tenantTag }));
+                }
+            }
+
+            if (permissions.HasPermission("vehicles", "View"))
+            {
+                var vehRes = await _vehicleService.GetAllAsync(tid, new PaginationFilterDto { TenantId = tid, PageNumber = 1, PageSize = 150 });
+                foreach (var v in vehRes.Data?.Items ?? [])
+                {
+                    var s = AiFuzzyEntityMatcher.BestScore(needle, [v.VehicleNumber, v.BrandName, v.ModelName, v.TypeName, v.FuelName]);
+                    if (s >= AiFuzzyEntityMatcher.DefaultThreshold)
+                    {
+                        var label = string.Join(" — ", new[] { v.VehicleNumber, string.Join(" ", new[] { v.BrandName, v.ModelName }.Where(x => !string.IsNullOrWhiteSpace(x))) }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                        var sub = string.Join(" | ", new[] { v.TypeName, v.FuelName, v.VehicleStatusLabel }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                        scored.Add((s, new { Type = "Vehicle", Id = v.VehicleId, Title = label, Subtitle = sub, TenantName = tenantTag }));
+                    }
+                }
+            }
+
+            if (permissions.HasPermission("implements", "View"))
+            {
+                var impRes = await _implementService.GetAllAsync(tid, new TRAMSAPI.Application.DTOs.Implements.ImplementAssetFilterDto { TenantId = tid, PageNumber = 1, PageSize = 150 }, ct);
+                foreach (var i in impRes.Data?.Items ?? [])
+                {
+                    var s = AiFuzzyEntityMatcher.BestScore(needle, [i.Name, i.ImplementCode, i.ImplementationName]);
+                    if (s >= AiFuzzyEntityMatcher.DefaultThreshold)
+                        scored.Add((s, new { Type = "Implement", Id = i.ImplementAssetId, Title = $"{i.ImplementCode} — {i.Name ?? i.ImplementationName}", Subtitle = string.Join(" | ", new[] { i.ImplementationName, i.StatusLabel }.Where(x => !string.IsNullOrWhiteSpace(x))), TenantName = tenantTag }));
+                }
+            }
+
+            if (!permissions.IsDriverOnly && permissions.HasPermission("jobs", "View"))
+            {
+                var custRes = await _jobService.GetCustomersAsync(tid, new PaginationFilterDto { TenantId = tid, PageNumber = 1, PageSize = 150 }, ct);
+                foreach (var c in custRes.Data?.Items ?? [])
+                {
+                    var s = AiFuzzyEntityMatcher.BestScore(needle, [c.Name, c.PhoneNo, c.Email]);
+                    if (s >= AiFuzzyEntityMatcher.DefaultThreshold)
+                        scored.Add((s + 0.01, new { Type = "Client", Id = c.UserId, Title = c.Name, Subtitle = string.Join(" | ", new[] { c.PhoneNo, c.Email }.Where(x => !string.IsNullOrWhiteSpace(x))), TenantName = tenantTag }));
+                }
+            }
+
+            if (permissions.HasPermission("drivers", "View"))
+            {
+                var drvRes = await _driverService.GetAllAsync(tid, new DriverFilterDto { TenantId = tid, PageNumber = 1, PageSize = 150 }, ct);
+                foreach (var d in drvRes.Data?.Items ?? [])
+                {
+                    var s = AiFuzzyEntityMatcher.BestScore(needle, [d.DriverName, d.DriverPhone, d.LicenseNo, d.Specialization]);
+                    if (s >= AiFuzzyEntityMatcher.DefaultThreshold)
+                        scored.Add((s, new { Type = "Driver", Id = d.DriverOperatorId, Title = d.DriverName ?? d.LicenseNo ?? "Driver", Subtitle = string.Join(" | ", new[] { d.DriverPhone, d.LicenseNo }.Where(x => !string.IsNullOrWhiteSpace(x))), TenantName = tenantTag }));
+                }
+            }
+
+            if (permissions.HasPermission("settings", "View"))
+            {
+                var userRes = await _serviceProvider.GetRequiredService<IUserService>()
+                    .GetAllAsync(tid, new UserFilterDto { TenantId = tid, PageNumber = 1, PageSize = 150 }, ct);
+                foreach (var u in userRes.Data?.Items ?? [])
+                {
+                    var s = AiFuzzyEntityMatcher.BestScore(needle, [u.Name, u.PhoneNo, u.Email]);
+                    if (s >= AiFuzzyEntityMatcher.DefaultThreshold)
+                    {
+                        var roles = u.Roles.Count > 0 ? string.Join(", ", u.Roles.Select(r => r.RoleName)) : null;
+                        scored.Add((s - 0.01, new { Type = "User", Id = u.UserId, Title = u.Name, Subtitle = string.Join(" | ", new[] { roles, u.PhoneNo }.Where(x => !string.IsNullOrWhiteSpace(x))), TenantName = tenantTag }));
+                    }
+                }
+            }
+        }
+
+        var top = scored.OrderByDescending(x => x.Score).Select(x => x.Row).Take(20).ToList();
+        return (true, JsonSerializer.Serialize(new
+        {
+            Items = top,
+            TotalCount = top.Count,
+            Query = needle,
+            Scope = targets.Count > 1 ? "AllOrganizations" : targets[0].BusinessName
+        }));
     }
 
     private static string? NormalizeRoleFilter(string? rawRole)

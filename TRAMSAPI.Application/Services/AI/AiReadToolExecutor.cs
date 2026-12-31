@@ -94,7 +94,7 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
         {
             case "search_expenses":
             {
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _expenseService.GetAllAsync(new ExpenseFilterDto
                     {
                         TenantId = tid,
@@ -102,10 +102,12 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
                         FromDate = fromDate,
                         ToDate = toDate,
                         PaymentMode = AiSecurityHelper.TryGetString(arguments, "paymentMode"),
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 15
-                    }), ct);
+                        PageSize = size
+                    }),
+                    e => [e.Title, e.CategoryName, e.VendorName, e.BillNumber, e.VehicleNumber, e.ImplementName, e.ImplementCode, e.Description],
+                    ct);
             }
 
             case "get_expense_summary":
@@ -164,14 +166,16 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
 
             case "search_vehicles":
             {
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _vehicleService.GetAllAsync(tid, new PaginationFilterDto
                     {
                         TenantId = tid,
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 15
-                    }), ct);
+                        PageSize = size
+                    }),
+                    v => [v.VehicleNumber, v.BrandName, v.ModelName, v.TypeName, v.FuelName, v.Description],
+                    ct);
             }
 
             case "get_vehicle_details":
@@ -193,48 +197,57 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
                 if (string.Equals(kind, "masters", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(kind, "master", StringComparison.OrdinalIgnoreCase))
                 {
-                    return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                    return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                         _implementationMasterService.GetAllAsync(tid, new PaginationFilterDto
                         {
                             TenantId = tid,
-                            Search = query,
+                            Search = q,
                             PageNumber = 1,
-                            PageSize = 25
-                        }, ct: ct), ct);
+                            PageSize = size
+                        }, ct: ct),
+                        m => [m.ImplementationName, m.TypeName, m.Description],
+                        ct,
+                        defaultPageSize: 25);
                 }
 
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _implementService.GetAllAsync(tid, new ImplementAssetFilterDto
                     {
                         TenantId = tid,
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 15
-                    }, ct), ct);
+                        PageSize = size
+                    }, ct),
+                    i => [i.Name, i.ImplementCode, i.ImplementationName, i.Description],
+                    ct);
             }
 
             case "search_drivers":
             {
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _driverService.GetAllAsync(tid, new DriverFilterDto
                     {
                         TenantId = tid,
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 15
-                    }, ct), ct);
+                        PageSize = size
+                    }, ct),
+                    d => [d.DriverName, d.DriverPhone, d.DriverEmail, d.LicenseNo, d.Specialization],
+                    ct);
             }
 
             case "search_customers":
             {
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _jobService.GetCustomersAsync(tid, new PaginationFilterDto
                     {
                         TenantId = tid,
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 15
-                    }, ct), ct);
+                        PageSize = size
+                    }, ct),
+                    c => [c.Name, c.PhoneNo, c.Email],
+                    ct);
             }
 
             case "search_maintenance_types":
@@ -276,15 +289,17 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
 
             case "search_job_payments":
             {
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _paymentService.GetAllAsync(tid, new JobPaymentFilterDto
                     {
                         TenantId = tid,
                         JobId = AiSecurityHelper.TryGetLong(arguments, "jobId"),
-                        Search = query,
+                        Search = q,
                         PageNumber = 1,
-                        PageSize = 15
-                    }, ct), ct);
+                        PageSize = size
+                    }, ct),
+                    p => [p.JobKey, p.CustomerName, p.PaymentType],
+                    ct);
             }
 
             case "get_unsettled_crew":
@@ -298,7 +313,7 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
 
             case "get_maintenance_records":
             {
-                return await ExecuteScopedReadAsync(permissions, arguments, tid =>
+                return await ExecuteFuzzyScopedReadAsync(permissions, arguments, query, (tid, q, size) =>
                     _maintenanceService.GetAllAsync(
                         tid,
                         vehicleId: AiSecurityHelper.TryGetLong(arguments, "vehicleId"),
@@ -307,11 +322,13 @@ public partial class AiReadToolExecutor : IAiReadToolExecutor
                         filter: new PaginationFilterDto
                         {
                             TenantId = tid,
-                            Search = query,
+                            Search = q,
                             PageNumber = 1,
-                            PageSize = 15
+                            PageSize = size
                         },
-                        cancellationToken: ct), ct);
+                        cancellationToken: ct),
+                    m => [m.VehicleNumber, m.ImplementCode, m.ImplementName, m.MaintenanceName, m.ServiceProviderName, m.ServicePerformedBy, m.Description],
+                    ct);
             }
 
             case "get_reports_summary":
