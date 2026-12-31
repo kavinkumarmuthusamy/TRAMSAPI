@@ -127,6 +127,18 @@ public class AiEngineAssetEnrichResponseDto
     [JsonPropertyName("suggested_prompts")]
     public List<string> SuggestedPrompts { get; set; } = new();
 
+    [JsonPropertyName("catalog_image_url")]
+    public string? CatalogImageUrl { get; set; }
+
+    [JsonPropertyName("catalog_image_candidates")]
+    public List<string> CatalogImageCandidates { get; set; } = new();
+
+    [JsonPropertyName("vin_decoded")]
+    public Dictionary<string, string>? VinDecoded { get; set; }
+
+    [JsonPropertyName("knowledge_summary")]
+    public string? KnowledgeSummary { get; set; }
+
     [JsonPropertyName("fallback_notice")]
     public string? FallbackNotice { get; set; }
 
@@ -185,6 +197,10 @@ public class AiAssetEnrichResponseDto
     public List<string> ConsensusNotes { get; set; } = new();
     public List<string> MissingFields { get; set; } = new();
     public List<string> SuggestedPrompts { get; set; } = new();
+    public string? CatalogImageUrl { get; set; }
+    public List<string> CatalogImageCandidates { get; set; } = new();
+    public Dictionary<string, string>? VinDecoded { get; set; }
+    public string? KnowledgeSummary { get; set; }
     public long? ExistingVehicleId { get; set; }
     public string? ExistingVehicleSummary { get; set; }
     public string? FallbackNotice { get; set; }

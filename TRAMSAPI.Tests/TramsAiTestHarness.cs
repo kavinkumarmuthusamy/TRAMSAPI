@@ -162,6 +162,21 @@ public sealed class FakeAiEngineClient : IAiEngineClient
         });
     }
 
+    public Task<IReadOnlyList<AiOpenDataSourceItemDto>> GetOpenDataCatalogAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<AiOpenDataSourceItemDto>>(new List<AiOpenDataSourceItemDto>
+        {
+            new() { SourceId = "open-meteo", Name = "Open-Meteo", Category = "Weather", Auth = "No API Key", Benefit = "Weather & field advisory", ExamplePrompt = "Coimbatore weather today" }
+        });
+
+    public Task<AiOpenDataLookupResponseDto> LookupOpenDataAsync(AiOpenDataLookupRequestDto request, CancellationToken ct = default) =>
+        Task.FromResult(new AiOpenDataLookupResponseDto
+        {
+            Found = true,
+            SourceId = request.Kind,
+            SourceName = "Open-Source Fake",
+            Title = request.Query
+        });
+
     public Task<AiKeepAliveStatusDto> CheckHealthAndWakeAsync(bool probeProvider = false, CancellationToken ct = default)
     {
         HealthCheckCallCount++;

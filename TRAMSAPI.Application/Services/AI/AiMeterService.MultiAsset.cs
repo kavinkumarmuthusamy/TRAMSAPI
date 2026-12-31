@@ -73,7 +73,7 @@ public partial class AiMeterService
                 MimeType = b.Meta.ContentType,
                 ImageBase64 = Convert.ToBase64String(b.Bytes)
             }).ToList(),
-            GenerateStudioImage = true,
+            GenerateStudioImage = false,
             AllowFailover = true
         }, ct);
 
@@ -220,13 +220,25 @@ public partial class AiMeterService
             Note = engineRes.PerImageNotes.ElementAtOrDefault(idx)
         }).ToList();
 
+        var catalogUrl = string.IsNullOrWhiteSpace(engineRes.CatalogImageUrl) ? null : engineRes.CatalogImageUrl.Trim();
+        var candidates = engineRes.CatalogImageCandidates?
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Select(u => u.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(4)
+            .ToList() ?? new List<string>();
+        if (catalogUrl != null && !candidates.Contains(catalogUrl, StringComparer.OrdinalIgnoreCase))
+            candidates.Insert(0, catalogUrl);
+
         return ServiceResult<AiMeterAnalyzeResponseDto>.Ok(new AiMeterAnalyzeResponseDto
         {
             MediaAssetId = primaryMedia.MediaAssetId,
-            StorageUrl = studioUrl ?? primaryOrigUrl,
+            StorageUrl = catalogUrl ?? studioUrl ?? primaryOrigUrl,
             StudioStorageUrl = studioUrl,
             StudioMediaAssetId = studioMedia?.MediaAssetId,
             OriginalStorageUrl = primaryOrigUrl,
+            CatalogImageUrl = catalogUrl,
+            CatalogImageCandidates = candidates,
             PrimaryImageIndex = primaryIdx,
             ImagePreviews = previews,
             MeterType = engineRes.MeterType ?? "auto",

@@ -257,7 +257,7 @@ public class AiEngineMeterRequestDto
     public string? RawOcrText { get; set; }
 
     [JsonPropertyName("generate_studio_image")]
-    public bool GenerateStudioImage { get; set; } = true;
+    public bool GenerateStudioImage { get; set; } = false;
 
     [JsonPropertyName("allow_failover")]
     public bool? AllowFailover { get; set; }
@@ -363,6 +363,12 @@ public class AiEngineMeterResponseDto
 
     [JsonPropertyName("studio_mime_type")]
     public string? StudioMimeType { get; set; }
+
+    [JsonPropertyName("catalog_image_url")]
+    public string? CatalogImageUrl { get; set; }
+
+    [JsonPropertyName("catalog_image_candidates")]
+    public List<string> CatalogImageCandidates { get; set; } = new();
 
     [JsonPropertyName("bill_amount")]
     public decimal? BillAmount { get; set; }

@@ -13,7 +13,7 @@ public partial class AiWritePreviewService
 {
     private const string CreateUserGuidancePrompt =
         "To add a new user / member in TRAMS, please share:\n\n" +
-        "1. **Full Name** (e.g., Murugan, Ravi, Mani)\n" +
+        "1. **Full Name** (e.g., Alex Carter, Jordan Lee, Sam Patel)\n" +
         "2. **Role** *(Client/Customer, Driver, Loader/Unloader, Operator, Helper, Conductor, or Owner)*\n" +
         "3. **Mobile Number** (10-digit phone number)\n" +
         "4. **Email & Address** *(optional — email is auto-generated if omitted)*\n" +
@@ -21,7 +21,7 @@ public partial class AiWritePreviewService
 
     private const string SalaryConfigGuidancePrompt =
         "To set up a salary / wage rule in TRAMS, please provide:\n\n" +
-        "1. **Staff Name or Role** *(e.g., Driver Ravi, Loader/Unloader Mani, or Role-wide)*\n" +
+        "1. **Staff Name or Role** *(e.g., Driver Alex, Loader Sam, or Role-wide)*\n" +
         "2. **Salary Basis** *(Daily_Wage, Monthly_Fixed, Per_Hour, Per_Trip, Per_Km, Per_Ton, Percentage_Of_Job_Amount, Fixed_Per_Job)*\n" +
         "3. **Amount / Rate** *(INR amount or percentage, e.g., 800)*\n" +
         "4. **Default Bata / Allowance** *(optional, in INR)*\n" +

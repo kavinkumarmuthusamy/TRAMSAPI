@@ -14,51 +14,93 @@ public partial class AiWriteConfirmationService
     private async Task<(FileUploadInput? File, string? FallbackUrl, MemoryStream? BackingStream)> ResolvePermanentAssetPhotoAsync(
         AiPermissionSnapshot perms,
         long? mediaAssetId,
+        string? externalImageUrl,
         string defaultFileName,
         CancellationToken ct)
     {
-        if (!mediaAssetId.HasValue || mediaAssetId.Value <= 0)
-            return (null, null, null);
-
-        var media = await _aiRepo.GetMediaAssetAsync(perms.TenantId, perms.UserId, mediaAssetId.Value, ct);
-        if (media == null || string.IsNullOrWhiteSpace(media.StorageUrl))
-            return (null, null, null);
-
-        var signedOrRawUrl = _cloudinary.GetAccessibleUrl(media.StorageUrl, expiryMinutes: 5) ?? media.StorageUrl;
-        if (!Uri.TryCreate(signedOrRawUrl, UriKind.Absolute, out var uri) ||
-            uri.Scheme != Uri.UriSchemeHttps ||
-            !uri.Host.EndsWith(".cloudinary.com", StringComparison.OrdinalIgnoreCase) ||
-            uri.AbsolutePath.StartsWith("/demo/", StringComparison.OrdinalIgnoreCase))
+        if (mediaAssetId.HasValue && mediaAssetId.Value > 0)
         {
-            return (null, media.StorageUrl, null);
-        }
+            var media = await _aiRepo.GetMediaAssetAsync(perms.TenantId, perms.UserId, mediaAssetId.Value, ct);
+            if (media == null || string.IsNullOrWhiteSpace(media.StorageUrl))
+                return (null, null, null);
 
-        try
-        {
-            var bytes = await AssetMediaFetchClient.GetByteArrayAsync(uri, ct);
-            if (bytes.Length == 0 || bytes.Length > 10 * 1024 * 1024)
-                return (null, media.StorageUrl, null);
-
-            var ms = new MemoryStream(bytes, writable: false);
-            var isPng = string.Equals(media.ContentType, "image/png", StringComparison.OrdinalIgnoreCase) ||
-                        media.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
-            var fname = string.IsNullOrWhiteSpace(media.FileName) ? defaultFileName : media.FileName;
-            var contentType = isPng ? "image/png" : "image/jpeg";
-            if (isPng && !fname.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-                fname = Path.ChangeExtension(fname, ".png");
-
-            return (new FileUploadInput
+            var signedOrRawUrl = _cloudinary.GetAccessibleUrl(media.StorageUrl, expiryMinutes: 5) ?? media.StorageUrl;
+            if (!Uri.TryCreate(signedOrRawUrl, UriKind.Absolute, out var uri) ||
+                uri.Scheme != Uri.UriSchemeHttps ||
+                !uri.Host.EndsWith(".cloudinary.com", StringComparison.OrdinalIgnoreCase) ||
+                uri.AbsolutePath.StartsWith("/demo/", StringComparison.OrdinalIgnoreCase))
             {
-                FileName = fname,
-                ContentType = contentType,
-                Length = bytes.LongLength,
-                Stream = ms
-            }, null, ms);
+                return (null, media.StorageUrl, null);
+            }
+
+            try
+            {
+                var bytes = await AssetMediaFetchClient.GetByteArrayAsync(uri, ct);
+                if (bytes.Length == 0 || bytes.Length > 10 * 1024 * 1024)
+                    return (null, media.StorageUrl, null);
+
+                var ms = new MemoryStream(bytes, writable: false);
+                var isPng = string.Equals(media.ContentType, "image/png", StringComparison.OrdinalIgnoreCase) ||
+                            media.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+                var fname = string.IsNullOrWhiteSpace(media.FileName) ? defaultFileName : media.FileName;
+                var contentType = isPng ? "image/png" : "image/jpeg";
+                if (isPng && !fname.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    fname = Path.ChangeExtension(fname, ".png");
+
+                return (new FileUploadInput
+                {
+                    FileName = fname,
+                    ContentType = contentType,
+                    Length = bytes.LongLength,
+                    Stream = ms
+                }, null, ms);
+            }
+            catch
+            {
+                return (null, media.StorageUrl, null);
+            }
         }
-        catch
+
+        if (AiSecurityHelper.TryNormalizeSafePublicImageUrl(externalImageUrl, out var extUri) && extUri != null)
         {
-            return (null, media.StorageUrl, null);
+            var safeUrlStr = extUri.ToString();
+            try
+            {
+                if (!await AiSecurityHelper.IsPublicRemoteHostAsync(extUri, ct))
+                    return (null, null, null);
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, extUri);
+                req.Headers.TryAddWithoutValidation("User-Agent", "TRAMS-Catalog/1.0 (+https://trams.app)");
+                using var resp = await AssetMediaFetchClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (!resp.IsSuccessStatusCode)
+                    return (null, safeUrlStr, null);
+
+                var mediaType = resp.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? string.Empty;
+                if (!mediaType.StartsWith("image/", StringComparison.Ordinal) || mediaType.Contains("svg", StringComparison.Ordinal))
+                    return (null, safeUrlStr, null);
+
+                var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+                if (bytes.Length == 0 || bytes.Length > 8 * 1024 * 1024)
+                    return (null, safeUrlStr, null);
+
+                var ms = new MemoryStream(bytes, writable: false);
+                var ext = mediaType.Contains("png", StringComparison.Ordinal) ? ".png" : mediaType.Contains("webp", StringComparison.Ordinal) ? ".webp" : ".jpg";
+                var fname = Path.ChangeExtension(defaultFileName, ext);
+                return (new FileUploadInput
+                {
+                    FileName = fname,
+                    ContentType = mediaType,
+                    Length = bytes.LongLength,
+                    Stream = ms
+                }, null, ms);
+            }
+            catch
+            {
+                return (null, safeUrlStr, null);
+            }
         }
+
+        return (null, null, null);
     }
 
     private async Task<ExecutionOutcome> ExecuteAssetOnboardingToolThroughServicesAsync(
@@ -140,7 +182,8 @@ public partial class AiWriteConfirmationService
                 }
 
                 var mediaId = AiSecurityHelper.TryGetLong(args, "ImageMediaAssetId");
-                var (photoInput, fallbackUrl, backingStream) = await ResolvePermanentAssetPhotoAsync(perms, mediaId, "vehicle-cutout.png", ct);
+                var extImgUrl = AiSecurityHelper.TryGetString(args, "ImageUrl");
+                var (photoInput, fallbackUrl, backingStream) = await ResolvePermanentAssetPhotoAsync(perms, mediaId, extImgUrl, "vehicle-photo.jpg", ct);
                 using (backingStream)
                 {
                     var owInt = (int)(AiSecurityHelper.TryGetLong(args, "OwnershipType") ?? (long)OwnerShipType.Own);
@@ -190,7 +233,8 @@ public partial class AiWriteConfirmationService
                 }
 
                 var mediaId = AiSecurityHelper.TryGetLong(args, "ImageMediaAssetId");
-                var (photoInput, fallbackUrl, backingStream) = await ResolvePermanentAssetPhotoAsync(perms, mediaId, "implement-cutout.png", ct);
+                var extImgUrl = AiSecurityHelper.TryGetString(args, "ImageUrl");
+                var (photoInput, fallbackUrl, backingStream) = await ResolvePermanentAssetPhotoAsync(perms, mediaId, extImgUrl, "implement-photo.jpg", ct);
                 using (backingStream)
                 {
                     var owInt = (int)(AiSecurityHelper.TryGetLong(args, "OwnershipType") ?? (long)OwnerShipType.Own);

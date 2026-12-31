@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -130,5 +132,88 @@ internal static class AiSecurityHelper
             return d;
 
         return DateOnly.TryParse(str, CultureInfo.InvariantCulture, DateTimeStyles.None, out var fallback) ? fallback : null;
+    }
+
+    public static bool TryNormalizeSafePublicImageUrl(string? raw, out Uri? normalizedUri)
+    {
+        normalizedUri = null;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var trimmed = raw.Trim();
+        if (trimmed.Length is < 12 or > 500)
+            return false;
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return false;
+        }
+
+        var host = uri.Host.Trim('.').ToLowerInvariant();
+        if (host is "localhost" or "127.0.0.1" or "0.0.0.0" or "::1" ||
+            host.EndsWith(".local", StringComparison.Ordinal) ||
+            host.EndsWith(".internal", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (IPAddress.TryParse(host, out var literalIp) && !IsPublicIpAddress(literalIp))
+            return false;
+
+        normalizedUri = uri;
+        return true;
+    }
+
+    public static async Task<bool> IsPublicRemoteHostAsync(Uri uri, CancellationToken ct)
+    {
+        if (uri.Scheme != Uri.UriSchemeHttps || string.IsNullOrWhiteSpace(uri.Host))
+            return false;
+
+        if (IPAddress.TryParse(uri.Host, out var literalIp))
+            return IsPublicIpAddress(literalIp);
+
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(uri.Host, ct);
+            return addresses.Length > 0 && addresses.All(IsPublicIpAddress);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsPublicIpAddress(IPAddress ip)
+    {
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.IPv6Loopback))
+            return false;
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal || ip.IsIPv6UniqueLocal)
+                return false;
+            if (ip.IsIPv4MappedToIPv6)
+                return IsPublicIpAddress(ip.MapToIPv4());
+            return true;
+        }
+
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length != 4)
+            return false;
+
+        // Block 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 0.0.0.0/8
+        if (bytes[0] is 0 or 10 or 127)
+            return false;
+        if (bytes[0] == 169 && bytes[1] == 254)
+            return false;
+        if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+            return false;
+        if (bytes[0] == 192 && bytes[1] == 168)
+            return false;
+        if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+            return false;
+        return bytes[0] < 224;
     }
 }

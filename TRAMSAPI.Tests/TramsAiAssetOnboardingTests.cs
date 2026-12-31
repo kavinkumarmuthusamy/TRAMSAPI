@@ -193,7 +193,7 @@ public class TramsAiAssetOnboardingTests
         });
         Assert.False(missingPlate.Succeeded);
         Assert.True(missingPlate.NeedsClarification);
-        Assert.Contains("Vehicle Registration", missingPlate.ErrorMessage);
+        Assert.Contains("Vehicle / Asset Number or Name", missingPlate.ErrorMessage);
 
         // 2. Duplicate existing plate TN561234 in Tenant 100 is rejected
         var duplicatePlate = await previewSvc.PrepareWriteProposalAsync(perms!, 1, "create_vehicle", new()

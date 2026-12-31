@@ -119,6 +119,40 @@ public class AiEngineClient : IAiEngineClient
         return body ?? throw new BadGatewayException("Empty asset enrichment response from TRAMSAI.");
     }
 
+    public async Task<IReadOnlyList<AiOpenDataSourceItemDto>> GetOpenDataCatalogAsync(CancellationToken ct = default)
+    {
+        using var resp = await SendWithWakeRetryAsync(() => CreateRequest(HttpMethod.Get, "/api/v1/open-data/catalog"), ct);
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            throw new BadGatewayException(errDetail ?? $"TRAMSAI open-data catalog failed with status {(int)resp.StatusCode}.");
+        }
+
+        var items = await resp.Content.ReadFromJsonAsync<List<AiOpenDataSourceItemDto>>(cancellationToken: ct);
+        return items ?? new List<AiOpenDataSourceItemDto>();
+    }
+
+    public async Task<AiOpenDataLookupResponseDto> LookupOpenDataAsync(
+        AiOpenDataLookupRequestDto request,
+        CancellationToken ct = default)
+    {
+        using var resp = await SendWithWakeRetryAsync(() =>
+        {
+            var req = CreateRequest(HttpMethod.Post, "/api/v1/open-data/lookup");
+            req.Content = JsonContent.Create(request);
+            return req;
+        }, ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            throw new BadGatewayException(errDetail ?? $"TRAMSAI open-data lookup failed with status {(int)resp.StatusCode}.");
+        }
+
+        var body = await resp.Content.ReadFromJsonAsync<AiOpenDataLookupResponseDto>(cancellationToken: ct);
+        return body ?? throw new BadGatewayException("Empty open-data lookup response from TRAMSAI.");
+    }
+
     private async Task<HttpResponseMessage> SendWithWakeRetryAsync(
         Func<HttpRequestMessage> buildRequest,
         CancellationToken ct)

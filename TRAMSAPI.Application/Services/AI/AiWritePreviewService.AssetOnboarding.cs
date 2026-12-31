@@ -16,18 +16,22 @@ public partial class AiWritePreviewService
         if (string.IsNullOrWhiteSpace(rawPlate))
         {
             return new AiWritePreviewOutcome(false, false, true,
-                "Please provide the **Vehicle Registration Number** (e.g., TN36BT9246 or TN36AT4609) to add this vehicle.",
+                "Please provide the **Vehicle / Asset Number or Name** (e.g., AB12CD3456, Express 12674, or TRK-104) to add this vehicle.",
                 null, new());
         }
 
-        var plate = new string(rawPlate.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
-        if (plate.Length < 4 || plate.Length > 20)
-            return ValidationError($"'{rawPlate}' does not look like a valid vehicle number (expected 4-20 alphanumeric chars).");
+        var normalizedDisplay = System.Text.RegularExpressions.Regex.Replace(rawPlate.Trim(), @"\s+", " ").ToUpperInvariant();
+        var plateCompact = new string(normalizedDisplay.Where(char.IsLetterOrDigit).ToArray());
+        if (plateCompact.Length < 2 || normalizedDisplay.Length > 50)
+            return ValidationError($"'{rawPlate}' does not look like a valid vehicle/asset name or number (expected 2-50 chars).");
+        var plate = System.Text.RegularExpressions.Regex.IsMatch(plateCompact, @"^(?:[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{3,4}|\d{2}BH\d{4}[A-Z]{1,2})$")
+            ? plateCompact
+            : normalizedDisplay;
 
         // Duplicate check in tenant
         var existingVehs = (await _vehicleService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 }))
             .Data?.Items ?? Array.Empty<VehicleResponseDto>();
-        var dup = existingVehs.FirstOrDefault(v => string.Equals(NormalizeCompact(v.VehicleNumber), plate, StringComparison.OrdinalIgnoreCase));
+        var dup = existingVehs.FirstOrDefault(v => string.Equals(NormalizeCompact(v.VehicleNumber), plateCompact, StringComparison.OrdinalIgnoreCase));
         if (dup != null)
             return ValidationError($"Vehicle '{dup.VehicleNumber}' is already registered in your fleet (ID #{dup.VehicleId}).");
 
@@ -43,12 +47,13 @@ public partial class AiWritePreviewService
                            ?? typeName.Contains("tractor", StringComparison.OrdinalIgnoreCase);
         var desc = AiSecurityHelper.TryGetString(args, "description");
         var imageMediaId = AiSecurityHelper.TryGetLong(args, "imageMediaAssetId");
-        var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "studio";
+        var imageUrl = AiSecurityHelper.TryGetString(args, "imageUrl");
+        var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "catalog";
 
         if (string.IsNullOrWhiteSpace(brandName))
         {
             return new AiWritePreviewOutcome(false, false, true,
-                $"Which **Vehicle Brand** applies to '{plate}' (e.g., Mahindra, Swaraj, John Deere, Ashok Leyland)?",
+                $"Which **Vehicle / Equipment Brand** applies to '{plate}' (e.g., Atlas Motors, Rail Corp, Alpha Fleet)?",
                 null, new());
         }
         if (currentKm is < 0)
@@ -115,16 +120,9 @@ public partial class AiWritePreviewService
             return new AiWritePreviewOutcome(false, true, false, $"Permission denied: missing 'fuel_types:Create' to add fuel '{fuelName}'.", null, new());
         }
 
-        string? verifiedImageLabel = null;
-        if (imageMediaId is > 0)
-        {
-            var media = await _aiRepo.GetMediaAssetAsync(permissions.TenantId, permissions.UserId, imageMediaId.Value, ct);
-            if (media == null)
-                return ValidationError("Uploaded asset photo was not found for your account.");
-            verifiedImageLabel = string.Equals(imageMode, "original", StringComparison.OrdinalIgnoreCase)
-                ? $"Original Photo ({media.FileName})"
-                : $"Studio Cutout PNG ({media.FileName})";
-        }
+        var imgSelection = await ResolveOnboardingImageSelectionAsync(permissions, imageMediaId, imageUrl, imageMode, ct);
+        if (imgSelection.Error != null)
+            return ValidationError(imgSelection.Error);
 
         var effBrand = matchedBrand?.BrandName ?? brandName.Trim();
         var effType = matchedType?.TypeName ?? typeName.Trim();
@@ -153,7 +151,8 @@ public partial class AiWritePreviewService
             IsImplement = supportsImpl,
             OwnershipType = (int)ownership,
             VehicleStatus = (int)vehStatus,
-            ImageMediaAssetId = imageMediaId,
+            ImageMediaAssetId = imgSelection.MediaAssetId,
+            ImageUrl = imgSelection.ExternalImageUrl,
             Description = desc
         };
 
@@ -172,8 +171,8 @@ public partial class AiWritePreviewService
             changes.Add(new() { Field = "Current Meter Reading", Before = "-", After = currentKm.Value.ToString("0.##") });
         if (topSpeed.HasValue)
             changes.Add(new() { Field = "Top Speed", Before = "-", After = $"{topSpeed.Value:0.#} km/h" });
-        if (!string.IsNullOrWhiteSpace(verifiedImageLabel))
-            changes.Add(new() { Field = "Saved Vehicle Photo", Before = "-", After = verifiedImageLabel });
+        if (!string.IsNullOrWhiteSpace(imgSelection.Label))
+            changes.Add(new() { Field = "Saved Vehicle Photo", Before = "-", After = imgSelection.Label });
         if (!string.IsNullOrWhiteSpace(desc))
             changes.Add(new() { Field = "Notes", Before = "-", After = desc });
 
@@ -191,12 +190,13 @@ public partial class AiWritePreviewService
         var compatType = AiSecurityHelper.TryGetString(args, "compatibleVehicleType") ?? "Tractor";
         var desc = AiSecurityHelper.TryGetString(args, "description");
         var imageMediaId = AiSecurityHelper.TryGetLong(args, "imageMediaAssetId");
-        var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "studio";
+        var imageUrl = AiSecurityHelper.TryGetString(args, "imageUrl");
+        var imageMode = AiSecurityHelper.TryGetString(args, "imageSelectionMode") ?? "catalog";
 
         if (string.IsNullOrWhiteSpace(implName) && string.IsNullOrWhiteSpace(categoryName))
         {
             return new AiWritePreviewOutcome(false, false, true,
-                "Please provide the **Implement Category / Master** (e.g., Rotavator, Kalappai, Spring Cultivator, Trailer) and **Implement Name**.",
+                "Please provide the **Implement Category / Master** (e.g., Plough Unit, Loader Bucket, Rail Wagon, Trailer) and **Implement Name**.",
                 null, new());
         }
 
@@ -224,16 +224,9 @@ public partial class AiWritePreviewService
         var types = (await _vehicleTypeService.GetAllAsync(permissions.TenantId, new PaginationFilterDto { TenantId = permissions.TenantId, PageSize = 100 })).Data?.Items ?? Array.Empty<VehicleTypeResponseDto>();
         var compatVtId = types.FirstOrDefault(t => AiAssetNameMatcher.MatchMasterName(t.TypeName, compatType))?.VehicleTypeId;
 
-        string? verifiedImageLabel = null;
-        if (imageMediaId is > 0)
-        {
-            var media = await _aiRepo.GetMediaAssetAsync(permissions.TenantId, permissions.UserId, imageMediaId.Value, ct);
-            if (media == null)
-                return ValidationError("Uploaded implement photo was not found for your account.");
-            verifiedImageLabel = string.Equals(imageMode, "original", StringComparison.OrdinalIgnoreCase)
-                ? $"Original Photo ({media.FileName})"
-                : $"Studio Cutout PNG ({media.FileName})";
-        }
+        var imgSelection = await ResolveOnboardingImageSelectionAsync(permissions, imageMediaId, imageUrl, imageMode, ct);
+        if (imgSelection.Error != null)
+            return ValidationError(imgSelection.Error);
 
         var masterLabel = matchedMaster?.ImplementationName ?? effCategory;
         var payload = new
@@ -245,7 +238,8 @@ public partial class AiWritePreviewService
             Name = effName,
             OwnershipType = (int)ownership,
             Status = (int)status,
-            ImageMediaAssetId = imageMediaId,
+            ImageMediaAssetId = imgSelection.MediaAssetId,
+            ImageUrl = imgSelection.ExternalImageUrl,
             Description = desc
         };
 
@@ -256,8 +250,8 @@ public partial class AiWritePreviewService
             new() { Field = "Implement Code", Before = "-", After = "Auto-generated (IMP-XXXX)" },
             new() { Field = "Ownership / Status", Before = "-", After = $"{ownership} / {status}" }
         };
-        if (!string.IsNullOrWhiteSpace(verifiedImageLabel))
-            changes.Add(new() { Field = "Saved Implement Photo", Before = "-", After = verifiedImageLabel });
+        if (!string.IsNullOrWhiteSpace(imgSelection.Label))
+            changes.Add(new() { Field = "Saved Implement Photo", Before = "-", After = imgSelection.Label });
         if (!string.IsNullOrWhiteSpace(desc))
             changes.Add(new() { Field = "Notes", Before = "-", After = desc });
 
@@ -265,5 +259,33 @@ public partial class AiWritePreviewService
             permissions, convId, tool, "ImplementAsset", null, effName,
             $"Create implement asset '{effName}' (Master: {masterLabel}, {ownership})",
             payload, changes, ct);
+    }
+
+    private async Task<(long? MediaAssetId, string? ExternalImageUrl, string? Label, string? Error)> ResolveOnboardingImageSelectionAsync(
+        AiPermissionSnapshot permissions,
+        long? imageMediaId,
+        string? externalImageUrl,
+        string? imageMode,
+        CancellationToken ct)
+    {
+        var preferCatalog = string.Equals(imageMode, "catalog", StringComparison.OrdinalIgnoreCase)
+            || (!imageMediaId.HasValue && !string.IsNullOrWhiteSpace(externalImageUrl));
+
+        if (preferCatalog && !string.IsNullOrWhiteSpace(externalImageUrl))
+        {
+            if (!AiSecurityHelper.TryNormalizeSafePublicImageUrl(externalImageUrl, out var safeUri) || safeUri == null)
+                return (null, null, null, "Selected internet photo URL is invalid or must use public HTTPS.");
+            return (null, safeUri.ToString(), "Internet Brand / Catalog Photo", null);
+        }
+
+        if (imageMediaId is > 0)
+        {
+            var media = await _aiRepo.GetMediaAssetAsync(permissions.TenantId, permissions.UserId, imageMediaId.Value, ct);
+            if (media == null)
+                return (null, null, null, "Uploaded asset photo was not found for your account.");
+            return (imageMediaId.Value, null, $"Uploaded Photo ({media.FileName})", null);
+        }
+
+        return (null, null, null, null);
     }
 }

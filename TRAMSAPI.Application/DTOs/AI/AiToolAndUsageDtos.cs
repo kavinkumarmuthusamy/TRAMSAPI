@@ -20,6 +20,8 @@ public class AiMeterAnalyzeResponseDto
     public string? StudioStorageUrl { get; set; }
     public long? StudioMediaAssetId { get; set; }
     public string? OriginalStorageUrl { get; set; }
+    public string? CatalogImageUrl { get; set; }
+    public List<string> CatalogImageCandidates { get; set; } = new();
     public int PrimaryImageIndex { get; set; }
     public List<AiAnalyzedImagePreviewDto> ImagePreviews { get; set; } = new();
     public string MeterType { get; set; } = "unknown";
@@ -85,6 +87,9 @@ public class AiMeterPrepareSaveRequestDto
     public long? MediaAssetId { get; set; }
     public long? SelectedMediaAssetId { get; set; }
     public string? ImageSelectionMode { get; set; }
+
+    [StringLength(500)]
+    public string? ImageUrl { get; set; }
 
     [Required]
     [StringLength(40)]

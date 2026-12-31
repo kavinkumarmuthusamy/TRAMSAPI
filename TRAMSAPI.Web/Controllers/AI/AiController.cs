@@ -17,6 +17,7 @@ public class AiController : ApiControllerBase
     private readonly IAiFeedbackUsageService _feedbackUsageService;
     private readonly IAiPermissionChecker _permissionChecker;
     private readonly IAiKeepAliveMonitor _keepAliveMonitor;
+    private readonly IAiEngineClient _engineClient;
 
     public AiController(
         IAiChatService chatService,
@@ -27,6 +28,7 @@ public class AiController : ApiControllerBase
         IAiFeedbackUsageService feedbackUsageService,
         IAiPermissionChecker permissionChecker,
         IAiKeepAliveMonitor keepAliveMonitor,
+        IAiEngineClient engineClient,
         ICurrentUser currentUser) : base(currentUser)
     {
         _chatService = chatService;
@@ -37,6 +39,7 @@ public class AiController : ApiControllerBase
         _feedbackUsageService = feedbackUsageService;
         _permissionChecker = permissionChecker;
         _keepAliveMonitor = keepAliveMonitor;
+        _engineClient = engineClient;
     }
 
     private bool TryResolveAiTenantContext(long? requestedTenantId, out long tenantId, out long userId, out IActionResult? error)
@@ -391,5 +394,29 @@ public class AiController : ApiControllerBase
 
         var result = await _feedbackUsageService.GetAuditLogsAsync(resolvedTenantId, ct);
         return FromServiceResult(result);
+    }
+
+    [HttpGet("open-data/catalog")]
+    public async Task<IActionResult> GetOpenDataCatalog([FromQuery] long? tenantId = null, CancellationToken ct = default)
+    {
+        if (!TryResolveAiTenantContext(tenantId, out _, out _, out var error))
+            return error!;
+
+        var items = await _engineClient.GetOpenDataCatalogAsync(ct);
+        return FromServiceResult(Application.DTOs.Common.ServiceResult<IReadOnlyList<AiOpenDataSourceItemDto>>.Ok(items));
+    }
+
+    [HttpPost("open-data/lookup")]
+    [EnableRateLimiting("AiLimiter")]
+    public async Task<IActionResult> LookupOpenData(
+        [FromBody] AiOpenDataLookupRequestDto request,
+        [FromQuery] long? tenantId = null,
+        CancellationToken ct = default)
+    {
+        if (!TryResolveAiTenantContext(tenantId, out _, out _, out var error))
+            return error!;
+
+        var res = await _engineClient.LookupOpenDataAsync(request, ct);
+        return FromServiceResult(Application.DTOs.Common.ServiceResult<AiOpenDataLookupResponseDto>.Ok(res));
     }
 }

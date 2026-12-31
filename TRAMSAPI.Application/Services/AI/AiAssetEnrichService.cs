@@ -186,6 +186,10 @@ public class AiAssetEnrichService : IAiAssetEnrichService
             ConsensusNotes = engineRes.ConsensusNotes,
             MissingFields = engineRes.MissingFields,
             SuggestedPrompts = engineRes.SuggestedPrompts,
+            CatalogImageUrl = engineRes.CatalogImageUrl,
+            CatalogImageCandidates = engineRes.CatalogImageCandidates ?? new List<string>(),
+            VinDecoded = engineRes.VinDecoded,
+            KnowledgeSummary = engineRes.KnowledgeSummary,
             ExistingVehicleId = existingVehicleId,
             ExistingVehicleSummary = existingVehicleSummary,
             FallbackNotice = engineRes.FallbackNotice

@@ -33,7 +33,7 @@ public partial class AiWritePreviewService
                 false,
                 true,
                 "To record a job payment in TRAMS, please provide:\n\n" +
-                "1. **Job Key or Customer Name** (e.g., JOB-0005 or Murugan)\n" +
+                "1. **Job Key or Customer Name** (e.g., JOB-0001 or Sample Client)\n" +
                 "2. **Collected Amount (INR)** *(e.g., 5000)*\n" +
                 "3. **Payment Method** *(Cash, UPI, Bank Transfer, Card, Cheque)*\n" +
                 "4. **Settlement Status** *(Partially_Paid or Fully_Paid; optional discount)*",

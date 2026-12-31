@@ -108,7 +108,8 @@ public partial class AiMeterService : IAiMeterService
                 ["ownershipType"] = request.OwnershipType ?? "Own",
                 ["vehicleStatus"] = request.VehicleStatus ?? "Active",
                 ["imageMediaAssetId"] = chosenMediaId,
-                ["imageSelectionMode"] = request.ImageSelectionMode ?? "studio",
+                ["imageSelectionMode"] = request.ImageSelectionMode ?? "catalog",
+                ["imageUrl"] = request.ImageUrl,
                 ["description"] = request.Notes
             },
             "create_implement" => new Dictionary<string, object?>
@@ -119,7 +120,8 @@ public partial class AiMeterService : IAiMeterService
                 ["ownershipType"] = request.OwnershipType ?? "Own",
                 ["status"] = request.VehicleStatus ?? "Active",
                 ["imageMediaAssetId"] = chosenMediaId,
-                ["imageSelectionMode"] = request.ImageSelectionMode ?? "studio",
+                ["imageSelectionMode"] = request.ImageSelectionMode ?? "catalog",
+                ["imageUrl"] = request.ImageUrl,
                 ["description"] = request.Notes
             },
             "create_expense" => new Dictionary<string, object?>
