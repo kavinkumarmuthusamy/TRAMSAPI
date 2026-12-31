@@ -371,12 +371,11 @@ public class AiController : ApiControllerBase
     [HttpGet("usage")]
     public async Task<IActionResult> GetUsage([FromQuery] int days = 30, [FromQuery] long? tenantId = null, CancellationToken ct = default)
     {
-        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out _, out var error))
             return error!;
 
-        var perms = await _permissionChecker.GetLivePermissionsAsync(resolvedTenantId, userId, CurrentUser.IsSystemUser, CurrentUser.Roles, ct);
-        if (perms == null || (!perms.HasPermission("ai_usage", "View") && !perms.HasPermission("reports", "View")))
-            return FailResponse(StatusCodes.Status403Forbidden, "You do not have permission to view AI usage metrics.");
+        if (!IsDeveloper)
+            return FailResponse(StatusCodes.Status403Forbidden, "Only system developers can view AI usage metrics.");
 
         var result = await _feedbackUsageService.GetUsageReportAsync(resolvedTenantId, days, ct);
         return FromServiceResult(result);
@@ -385,12 +384,11 @@ public class AiController : ApiControllerBase
     [HttpGet("audits")]
     public async Task<IActionResult> GetAudits([FromQuery] long? tenantId = null, CancellationToken ct = default)
     {
-        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out _, out var error))
             return error!;
 
-        var perms = await _permissionChecker.GetLivePermissionsAsync(resolvedTenantId, userId, CurrentUser.IsSystemUser, CurrentUser.Roles, ct);
-        if (perms == null || (!perms.HasPermission("ai_usage", "View") && !perms.HasPermission("audit_logs", "View")))
-            return FailResponse(StatusCodes.Status403Forbidden, "You do not have permission to view AI audit logs.");
+        if (!IsDeveloper)
+            return FailResponse(StatusCodes.Status403Forbidden, "Only system developers can view AI audit logs.");
 
         var result = await _feedbackUsageService.GetAuditLogsAsync(resolvedTenantId, ct);
         return FromServiceResult(result);
