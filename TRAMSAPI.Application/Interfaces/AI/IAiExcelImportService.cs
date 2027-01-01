@@ -11,10 +11,12 @@ public interface IAiExcelImportService
         long userId,
         bool isSystemUser,
         IReadOnlyList<string> jwtRoles,
-        FileUploadInput file,
+        FileUploadInput? file,
         string? sheetName,
         string? targetModule,
         Dictionary<string, string>? columnMapping,
+        string? rawText = null,
+        string? fileName = null,
         CancellationToken ct = default);
 
     Task<ServiceResult<AiActionProposalDto>> PrepareImportPreviewAsync(

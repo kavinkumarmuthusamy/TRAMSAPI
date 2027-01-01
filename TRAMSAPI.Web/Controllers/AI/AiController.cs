@@ -313,18 +313,20 @@ public class AiController : ApiControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(6 * 1024 * 1024)]
     public async Task<IActionResult> AnalyzeExcel(
-        IFormFile file,
+        IFormFile? file = null,
         [FromForm] string? sheetName = null,
         [FromForm] string? targetModule = null,
         [FromForm] string? columnMappingJson = null,
+        [FromForm] string? rawText = null,
+        [FromForm] string? fileName = null,
         [FromQuery] long? tenantId = null,
         CancellationToken ct = default)
     {
         if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
             return error!;
 
-        if (file == null || file.Length == 0)
-            return FailResponse(StatusCodes.Status400BadRequest, "Please upload a valid .xlsx, .csv, or .tsv spreadsheet.");
+        if ((file == null || file.Length == 0) && string.IsNullOrWhiteSpace(rawText))
+            return FailResponse(StatusCodes.Status400BadRequest, "Please upload a supported file (.xlsx, .csv, .tsv, .txt, .md, .json, .docx, .pdf) or paste text notes.");
 
         Dictionary<string, string>? colMap = null;
         if (!string.IsNullOrWhiteSpace(columnMappingJson))
@@ -340,9 +342,9 @@ public class AiController : ApiControllerBase
         }
 
         await using var uploads = new OpenedUploadScope();
-        var tracked = uploads.Track(file);
-        if (tracked == null)
-            return FailResponse(StatusCodes.Status400BadRequest, "Unable to read uploaded spreadsheet file.");
+        var tracked = file != null && file.Length > 0 ? uploads.Track(file) : null;
+        if (tracked == null && string.IsNullOrWhiteSpace(rawText))
+            return FailResponse(StatusCodes.Status400BadRequest, "Unable to read uploaded file.");
 
         var result = await _excelImportService.AnalyzeExcelAsync(
             resolvedTenantId,
@@ -353,6 +355,8 @@ public class AiController : ApiControllerBase
             sheetName,
             targetModule,
             colMap,
+            rawText,
+            fileName,
             ct);
         return FromServiceResult(result);
     }

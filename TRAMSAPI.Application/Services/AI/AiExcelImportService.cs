@@ -23,7 +23,7 @@ public class AiExcelImportService : IAiExcelImportService
     private static readonly Regex IndianMobileRegex = new(@"^[6-9]\d{9}$", RegexOptions.Compiled);
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".xlsx", ".xls", ".csv", ".tsv", ".txt"
+        ".xlsx", ".xls", ".csv", ".tsv", ".txt", ".md", ".log", ".json", ".docx", ".pdf"
     };
 
     private static readonly Dictionary<string, (string MenuKey, string Label)> ModuleMeta = new(StringComparer.OrdinalIgnoreCase)
@@ -92,31 +92,49 @@ public class AiExcelImportService : IAiExcelImportService
         long userId,
         bool isSystemUser,
         IReadOnlyList<string> jwtRoles,
-        FileUploadInput file,
+        FileUploadInput? file,
         string? sheetName,
         string? targetModule,
         Dictionary<string, string>? columnMapping,
+        string? rawText = null,
+        string? fileName = null,
         CancellationToken ct = default)
     {
         var perms = await _permChecker.GetLivePermissionsAsync(tenantId, userId, isSystemUser, jwtRoles, ct);
         if (perms == null)
             return ServiceResult<AiExcelAnalyzeResponseDto>.Unauthorized("Account or organization is inactive.");
 
-        var ext = Path.GetExtension(file.FileName ?? string.Empty);
-        if (!AllowedExtensions.Contains(ext))
-            return ServiceResult<AiExcelAnalyzeResponseDto>.BadRequest("Upload an Excel (.xlsx), CSV (.csv), or TSV (.tsv) file.");
+        var hasRawText = !string.IsNullOrWhiteSpace(rawText);
+        if (file == null && !hasRawText)
+            return ServiceResult<AiExcelAnalyzeResponseDto>.BadRequest("Upload a supported file (.xlsx, .csv, .tsv, .txt, .md, .log, .json, .docx, .pdf) or paste text notes.");
 
-        if (file.Length <= 0 || file.Length > MaxFileBytes)
-            return ServiceResult<AiExcelAnalyzeResponseDto>.BadRequest("Spreadsheet must be between 1 byte and 5 MB.");
+        if (hasRawText && rawText!.Length > 200_000)
+            return ServiceResult<AiExcelAnalyzeResponseDto>.BadRequest("Pasted text must be 200,000 characters or fewer.");
 
-        using var ms = new MemoryStream();
-        await file.Stream.CopyToAsync(ms, ct);
-        var b64 = Convert.ToBase64String(ms.ToArray());
+        var effectiveFileName = !string.IsNullOrWhiteSpace(file?.FileName)
+            ? file!.FileName
+            : (!string.IsNullOrWhiteSpace(fileName) ? fileName!.Trim() : "pasted_notes.txt");
+
+        string b64 = string.Empty;
+        if (!hasRawText && file != null)
+        {
+            var ext = Path.GetExtension(effectiveFileName);
+            if (!AllowedExtensions.Contains(ext))
+                return ServiceResult<AiExcelAnalyzeResponseDto>.BadRequest("Upload .xlsx, .csv, .tsv, .txt, .md, .log, .json, .docx, or .pdf.");
+
+            if (file.Length <= 0 || file.Length > MaxFileBytes)
+                return ServiceResult<AiExcelAnalyzeResponseDto>.BadRequest("File must be between 1 byte and 5 MB.");
+
+            using var ms = new MemoryStream();
+            await file.Stream.CopyToAsync(ms, ct);
+            b64 = Convert.ToBase64String(ms.ToArray());
+        }
 
         var res = await _engineClient.AnalyzeExcelAsync(new AiEngineExcelAnalyzeRequestDto
         {
-            FileName = file.FileName ?? "upload.xlsx",
+            FileName = effectiveFileName,
             FileBase64 = b64,
+            RawText = hasRawText ? rawText!.Trim() : null,
             SheetName = string.IsNullOrWhiteSpace(sheetName) ? null : sheetName.Trim(),
             TargetModule = string.IsNullOrWhiteSpace(targetModule) ? null : targetModule.Trim().ToLowerInvariant(),
             ColumnMapping = columnMapping is { Count: > 0 } ? columnMapping : null

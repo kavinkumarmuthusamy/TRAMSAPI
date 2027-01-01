@@ -108,4 +108,32 @@ public class TramsAiExcelImportTests
         Assert.False(res.Success);
         Assert.Contains("50", res.Message);
     }
+
+    [Fact]
+    public async Task AnalyzeExcel_SupportsPastedRawText_AndRejectsUnsupportedExtension()
+    {
+        using var harness = new TramsAiTestHarness();
+        await harness.SeedBaselineAsync();
+        harness.CurrentUser.ActAs(100, 1001, "Admin User", "FleetAdmin");
+        var excelSvc = harness.GetService<IAiExcelImportService>();
+
+        var pastedRes = await excelSvc.AnalyzeExcelAsync(
+            100, 1001, false, ["FleetAdmin"],
+            file: null,
+            sheetName: null,
+            targetModule: "expenses",
+            columnMapping: null,
+            rawText: "01/01/2027 - Diesel 2500 TN36AT4609 UPI",
+            fileName: "pasted_notes.txt");
+        Assert.True(pastedRes.Success, pastedRes.Message);
+        Assert.NotNull(pastedRes.Data);
+        Assert.True(pastedRes.Data.CanImportModule);
+
+        using var badStream = new MemoryStream([1, 2, 3]);
+        var badRes = await excelSvc.AnalyzeExcelAsync(
+            100, 1001, false, ["FleetAdmin"],
+            new FileUploadInput { FileName = "archive.exe", ContentType = "application/octet-stream", Length = 3, Stream = badStream },
+            null, null, null);
+        Assert.False(badRes.Success);
+    }
 }

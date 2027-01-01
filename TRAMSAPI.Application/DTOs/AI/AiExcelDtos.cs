@@ -44,6 +44,9 @@ public class AiEngineExcelAnalyzeRequestDto
     [JsonPropertyName("file_base64")]
     public string FileBase64 { get; set; } = string.Empty;
 
+    [JsonPropertyName("raw_text")]
+    public string? RawText { get; set; }
+
     [JsonPropertyName("sheet_name")]
     public string? SheetName { get; set; }
 
