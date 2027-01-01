@@ -14,6 +14,7 @@ public class AiController : ApiControllerBase
     private readonly IAiWriteConfirmationService _confirmService;
     private readonly IAiMeterService _meterService;
     private readonly IAiAssetEnrichService _assetEnrichService;
+    private readonly IAiExcelImportService _excelImportService;
     private readonly IAiFeedbackUsageService _feedbackUsageService;
     private readonly IAiPermissionChecker _permissionChecker;
     private readonly IAiKeepAliveMonitor _keepAliveMonitor;
@@ -25,6 +26,7 @@ public class AiController : ApiControllerBase
         IAiWriteConfirmationService confirmService,
         IAiMeterService meterService,
         IAiAssetEnrichService assetEnrichService,
+        IAiExcelImportService excelImportService,
         IAiFeedbackUsageService feedbackUsageService,
         IAiPermissionChecker permissionChecker,
         IAiKeepAliveMonitor keepAliveMonitor,
@@ -36,6 +38,7 @@ public class AiController : ApiControllerBase
         _confirmService = confirmService;
         _meterService = meterService;
         _assetEnrichService = assetEnrichService;
+        _excelImportService = excelImportService;
         _feedbackUsageService = feedbackUsageService;
         _permissionChecker = permissionChecker;
         _keepAliveMonitor = keepAliveMonitor;
@@ -296,6 +299,75 @@ public class AiController : ApiControllerBase
             return error!;
 
         var result = await _meterService.PrepareSavePreviewAsync(
+            resolvedTenantId,
+            userId,
+            CurrentUser.IsSystemUser,
+            CurrentUser.Roles,
+            request,
+            ct);
+        return FromServiceResult(result);
+    }
+
+    [HttpPost("excel/analyze")]
+    [EnableRateLimiting("AiLimiter")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(6 * 1024 * 1024)]
+    public async Task<IActionResult> AnalyzeExcel(
+        IFormFile file,
+        [FromForm] string? sheetName = null,
+        [FromForm] string? targetModule = null,
+        [FromForm] string? columnMappingJson = null,
+        [FromQuery] long? tenantId = null,
+        CancellationToken ct = default)
+    {
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
+            return error!;
+
+        if (file == null || file.Length == 0)
+            return FailResponse(StatusCodes.Status400BadRequest, "Please upload a valid .xlsx, .csv, or .tsv spreadsheet.");
+
+        Dictionary<string, string>? colMap = null;
+        if (!string.IsNullOrWhiteSpace(columnMappingJson))
+        {
+            try
+            {
+                colMap = global::System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(columnMappingJson);
+            }
+            catch
+            {
+                return FailResponse(StatusCodes.Status400BadRequest, "Invalid column mapping payload.");
+            }
+        }
+
+        await using var uploads = new OpenedUploadScope();
+        var tracked = uploads.Track(file);
+        if (tracked == null)
+            return FailResponse(StatusCodes.Status400BadRequest, "Unable to read uploaded spreadsheet file.");
+
+        var result = await _excelImportService.AnalyzeExcelAsync(
+            resolvedTenantId,
+            userId,
+            CurrentUser.IsSystemUser,
+            CurrentUser.Roles,
+            tracked,
+            sheetName,
+            targetModule,
+            colMap,
+            ct);
+        return FromServiceResult(result);
+    }
+
+    [HttpPost("excel/prepare-import")]
+    [EnableRateLimiting("AiLimiter")]
+    public async Task<IActionResult> PrepareExcelImport(
+        [FromBody] AiExcelPrepareImportRequestDto request,
+        [FromQuery] long? tenantId = null,
+        CancellationToken ct = default)
+    {
+        if (!TryResolveAiTenantContext(tenantId, out var resolvedTenantId, out var userId, out var error))
+            return error!;
+
+        var result = await _excelImportService.PrepareImportPreviewAsync(
             resolvedTenantId,
             userId,
             CurrentUser.IsSystemUser,

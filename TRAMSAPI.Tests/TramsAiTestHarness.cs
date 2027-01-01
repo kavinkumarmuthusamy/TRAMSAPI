@@ -168,6 +168,30 @@ public sealed class FakeAiEngineClient : IAiEngineClient
             new() { SourceId = "open-meteo", Name = "Open-Meteo", Category = "Weather", Auth = "No API Key", Benefit = "Weather & field advisory", ExamplePrompt = "Coimbatore weather today" }
         });
 
+    public Task<AiExcelAnalyzeResponseDto> AnalyzeExcelAsync(AiEngineExcelAnalyzeRequestDto request, CancellationToken ct = default) =>
+        Task.FromResult(new AiExcelAnalyzeResponseDto
+        {
+            FileName = request.FileName,
+            Sheets = new List<string> { "Sheet1" },
+            SelectedSheet = "Sheet1",
+            DetectedModule = request.TargetModule ?? "expenses",
+            ModuleLabel = "Expenses",
+            RequiredMenuKey = "expenses",
+            Columns = new List<string> { "Title", "Amount" },
+            Rows = new List<AiExcelParsedRowDto>
+            {
+                new()
+                {
+                    RowIndex = 1,
+                    Mapped = new Dictionary<string, object?> { ["title"] = "Diesel Fill", ["amount"] = 2500m },
+                    IsValid = true
+                }
+            },
+            TotalRows = 1,
+            ValidRows = 1,
+            InvalidRows = 0
+        });
+
     public Task<AiOpenDataLookupResponseDto> LookupOpenDataAsync(AiOpenDataLookupRequestDto request, CancellationToken ct = default) =>
         Task.FromResult(new AiOpenDataLookupResponseDto
         {

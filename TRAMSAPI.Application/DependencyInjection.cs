@@ -59,6 +59,7 @@ public static class DependencyInjection
         services.AddScoped<IAiMeterService, AiMeterService>();
         services.AddScoped<IAiFeedbackUsageService, AiFeedbackUsageService>();
         services.AddScoped<IAiAssetEnrichService, AiAssetEnrichService>();
+        services.AddScoped<IAiExcelImportService, AiExcelImportService>();
 
         return services;
     }

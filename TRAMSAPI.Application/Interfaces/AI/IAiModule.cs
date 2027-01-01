@@ -59,6 +59,7 @@ public interface IAiEngineClient
     Task<AiEngineChatTurnResponseDto> RunChatTurnAsync(AiEngineChatTurnRequestDto request, CancellationToken ct = default);
     Task<AiEngineMeterResponseDto> ExtractMeterAsync(AiEngineMeterRequestDto request, CancellationToken ct = default);
     Task<AiEngineAssetEnrichResponseDto> EnrichAssetAsync(AiEngineAssetEnrichRequestDto request, CancellationToken ct = default);
+    Task<AiExcelAnalyzeResponseDto> AnalyzeExcelAsync(AiEngineExcelAnalyzeRequestDto request, CancellationToken ct = default);
     Task<IReadOnlyList<AiOpenDataSourceItemDto>> GetOpenDataCatalogAsync(CancellationToken ct = default);
     Task<AiOpenDataLookupResponseDto> LookupOpenDataAsync(AiOpenDataLookupRequestDto request, CancellationToken ct = default);
     Task<AiKeepAliveStatusDto> CheckHealthAndWakeAsync(bool probeProvider = false, CancellationToken ct = default);

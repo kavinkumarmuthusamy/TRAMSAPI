@@ -111,6 +111,9 @@ public partial class AiWriteConfirmationService
     {
         switch (toolName.ToLowerInvariant())
         {
+            case "bulk_import_excel":
+                return await ExecuteBulkImportExcelAsync(perms, args, ct);
+
             case "create_vehicle":
             {
                 var catId = AiSecurityHelper.TryGetLong(args, "VehicleCategoryId");

@@ -119,6 +119,31 @@ public class AiEngineClient : IAiEngineClient
         return body ?? throw new BadGatewayException("Empty asset enrichment response from TRAMSAI.");
     }
 
+    public async Task<AiExcelAnalyzeResponseDto> AnalyzeExcelAsync(
+        AiEngineExcelAnalyzeRequestDto request,
+        CancellationToken ct = default)
+    {
+        using var resp = await SendWithWakeRetryAsync(() =>
+        {
+            var req = CreateRequest(HttpMethod.Post, "/api/v1/excel/analyze");
+            req.Content = JsonContent.Create(request);
+            return req;
+        }, ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            var errDetail = await ExtractFastApiDetailAsync(resp, ct);
+            if ((int)resp.StatusCode == 401 || (int)resp.StatusCode == 403)
+                throw new BadGatewayException("TRAMSAI auth failed (HTTP 401): verify AiSettings:InternalApiKey matches TRAMSAI_INTERNAL_KEY.");
+            if ((int)resp.StatusCode == 400)
+                throw new BadRequestException(errDetail ?? "Invalid spreadsheet file.");
+            throw new BadGatewayException(errDetail ?? $"Excel analysis failed with status {(int)resp.StatusCode}.");
+        }
+
+        var body = await resp.Content.ReadFromJsonAsync<AiExcelAnalyzeResponseDto>(cancellationToken: ct);
+        return body ?? throw new BadGatewayException("Empty Excel analysis response from TRAMSAI.");
+    }
+
     public async Task<IReadOnlyList<AiOpenDataSourceItemDto>> GetOpenDataCatalogAsync(CancellationToken ct = default)
     {
         using var resp = await SendWithWakeRetryAsync(() => CreateRequest(HttpMethod.Get, "/api/v1/open-data/catalog"), ct);
