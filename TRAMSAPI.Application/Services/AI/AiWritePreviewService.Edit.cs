@@ -146,8 +146,9 @@ public partial class AiWritePreviewService
         ["create_implement"] = new()
         {
             new("implementName", "Implement Name", "text"),
-            new("implementCategory", "Implementation Master", "text"),
-            new("compatibleVehicleType", "Compatible Vehicle Type", "text"),
+            new("implementCategory", "Category", "text"),
+            new("count", "Quantity / Count", "number"),
+            new("compatibleVehicleType", "Compatible Vehicle", "text"),
             new("ownershipType", "Ownership", "select", new() { "Own", "Rental", "Lease" }),
             new("status", "Status", "select", new() { "Active", "Available", "Maintenance", "Inactive" }),
             new("description", "Notes", "text")
@@ -164,7 +165,10 @@ public partial class AiWritePreviewService
 
         dto.EditableFields = specs.Select(spec =>
         {
-            var val = AiSecurityHelper.TryGetString(rawArguments, spec.Key);
+            var resolvedFromPreview = InferResolvedValueFromChanges(dto, spec.Key);
+            var val = !string.IsNullOrEmpty(resolvedFromPreview)
+                ? resolvedFromPreview
+                : AiSecurityHelper.TryGetString(rawArguments, spec.Key);
             if (string.IsNullOrEmpty(val))
                 val = InferDefaultValueFromChanges(dto, spec.Key);
             return new AiEditableFieldDto
@@ -185,6 +189,33 @@ public partial class AiWritePreviewService
             rawArgs = rawArguments
         });
         await _aiRepo.UpdateProposalPreviewMetadataAsync(dto.ProposalId, previewMeta, ct);
+    }
+
+    private static string? StripNewSuffix(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        return System.Text.RegularExpressions.Regex.Replace(value.Trim(), @"\s*\(new(?:\s+master)?\)\s*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+    }
+
+    private static string? InferResolvedValueFromChanges(AiActionProposalDto dto, string key)
+    {
+        string? Find(string field) =>
+            dto.Changes.FirstOrDefault(c => string.Equals(c.Field, field, StringComparison.OrdinalIgnoreCase))?.After;
+
+        var ownStatus = Find("Ownership / Status");
+        var parts = ownStatus?.Split('/', StringSplitOptions.TrimEntries);
+
+        return key switch
+        {
+            "implementCategory" or "categoryName" => StripNewSuffix(Find("Category")),
+            "typeName" => StripNewSuffix(Find("Vehicle Type")),
+            "brandName" => StripNewSuffix(Find("Brand")),
+            "fuelName" => StripNewSuffix(Find("Fuel Type")),
+            "count" => Find("Quantity / Count"),
+            "ownershipType" => parts is { Length: >= 1 } ? parts[0] : null,
+            "status" or "vehicleStatus" => parts is { Length: >= 2 } ? parts[1] : null,
+            _ => null
+        };
     }
 
     private static string? InferDefaultValueFromChanges(AiActionProposalDto dto, string key)

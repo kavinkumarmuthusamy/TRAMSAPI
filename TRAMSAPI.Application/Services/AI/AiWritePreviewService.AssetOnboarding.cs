@@ -255,6 +255,7 @@ public partial class AiWritePreviewService
             new() { Field = "Implement Name", Before = "-", After = effName },
             new() { Field = "Category", Before = "-", After = matchedMaster == null ? $"{masterLabel} (new)" : masterLabel },
             new() { Field = "Quantity / Count", Before = "-", After = count.ToString() },
+            new() { Field = "Compatible Vehicle", Before = "-", After = compatType },
             new() { Field = "Implement Code", Before = "-", After = codeText },
             new() { Field = "Ownership / Status", Before = "-", After = $"{ownership} / {status}" }
         };
