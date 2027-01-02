@@ -195,4 +195,8 @@ public sealed class AiUnifiedReportResult
     public List<UnifiedJoinedPayrollRow> PayrollRows { get; set; } = new();
     public List<UnifiedAssetGapRow> GapRows { get; set; } = new();
     public string? GapSummaryNote { get; set; }
+    public string? AutoCorrectedNote { get; set; }
+    public bool NeedsClarification { get; set; }
+    public string? ClarificationPrompt { get; set; }
+    public List<AiClarificationOptionDto> ClarificationOptions { get; set; } = new();
 }

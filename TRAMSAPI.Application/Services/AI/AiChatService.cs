@@ -314,12 +314,20 @@ public partial class AiChatService : BaseService, IAiChatService
                 }
 
                 // Execute allowlisted READ tools on .NET side and append outputs for the next hop
+                var needsReadClarification = false;
                 foreach (var call in lastEngineResp.ToolCalls)
                 {
                     var (ok, json) = await _readExecutor.ExecuteReadToolAsync(perms, call.ToolName, call.Arguments, ct);
                     if (ok)
                     {
                         executedReadCalls.Add(call);
+                        if (TryExtractReadClarification(json, out var clarPrompt, out var clarOptions))
+                        {
+                            lastEngineResp.Status = "clarification";
+                            lastEngineResp.Reply = clarPrompt;
+                            lastEngineResp.ClarificationOptions = clarOptions;
+                            needsReadClarification = true;
+                        }
                     }
                     engineRequest.ToolRoundOutputs.Add(new AiEngineToolOutputDto
                     {
@@ -341,7 +349,10 @@ public partial class AiChatService : BaseService, IAiChatService
                         Outcome = ok ? "Success" : "Failed",
                         CreatedAt = DateTime.UtcNow
                     }, ct);
+
+                    if (needsReadClarification) break;
                 }
+                if (needsReadClarification) break;
             }
 
             if (lastEngineResp == null)
@@ -409,4 +420,44 @@ public partial class AiChatService : BaseService, IAiChatService
                 FallbackNotice = fallbackNotices.Count > 0 ? string.Join(" ", fallbackNotices.Distinct()) : null
             });
         }, "processing AI chat request", ct);
+
+    private static bool TryExtractReadClarification(
+        string json,
+        out string prompt,
+        out List<AiEngineClarificationItemDto> options)
+    {
+        prompt = string.Empty;
+        options = new List<AiEngineClarificationItemDto>();
+        if (string.IsNullOrWhiteSpace(json) || !json.Contains("\"NeedsClarification\":true", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("NeedsClarification", out var flag) || flag.ValueKind != JsonValueKind.True)
+                return false;
+
+            prompt = root.TryGetProperty("ClarificationPrompt", out var pEl) && pEl.ValueKind == JsonValueKind.String
+                ? pEl.GetString() ?? "Multiple records matched. Please select which one you mean:"
+                : "Multiple records matched. Please select which one you mean:";
+
+            if (root.TryGetProperty("ClarificationOptions", out var optsEl) && optsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in optsEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var lbl = item.TryGetProperty("Label", out var lEl) && lEl.ValueKind == JsonValueKind.String ? lEl.GetString() : null;
+                    var val = item.TryGetProperty("Value", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(lbl) && !string.IsNullOrWhiteSpace(val))
+                        options.Add(new AiEngineClarificationItemDto { Label = lbl, Value = val });
+                }
+            }
+            return options.Count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }

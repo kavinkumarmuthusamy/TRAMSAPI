@@ -41,6 +41,17 @@ public partial class AiRepository
             .Where(m => tids.Contains(m.TenantId))
             .ToDictionaryAsync(m => m.ImplementationMasterId, m => m.ImplementationName, ct);
 
+        var (clarification, autoNotes) = await ResolveFuzzyReportFiltersAsync(tids, request, access, ct);
+        if (clarification != null)
+        {
+            result.NeedsClarification = true;
+            result.ClarificationPrompt = clarification.Value.Prompt;
+            result.ClarificationOptions = clarification.Value.Options;
+            return result;
+        }
+        if (autoNotes.Count > 0)
+            result.AutoCorrectedNote = string.Join(" | ", autoNotes);
+
         if (!string.IsNullOrWhiteSpace(request.GapType) || reportType is "gaps" or "unmapped_rates" or "rate_by_unit")
         {
             var effectiveGap = !string.IsNullOrWhiteSpace(request.GapType)

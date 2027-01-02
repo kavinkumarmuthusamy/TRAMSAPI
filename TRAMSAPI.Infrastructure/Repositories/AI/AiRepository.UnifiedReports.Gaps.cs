@@ -1,11 +1,135 @@
 using Microsoft.EntityFrameworkCore;
 using TRAMSAPI.Application.DTOs.AI;
+using TRAMSAPI.Application.Services;
 using TRAMSAPI.Domain.Enums;
 
 namespace TRAMSAPI.Infrastructure.Repositories;
 
 public partial class AiRepository
 {
+    private async Task<((string Prompt, List<AiClarificationOptionDto> Options)? Clarification, List<string> AutoNotes)> ResolveFuzzyReportFiltersAsync(
+        List<long> tids,
+        AiUnifiedReportRequest req,
+        AiUnifiedReportAccess access,
+        CancellationToken ct)
+    {
+        var notes = new List<string>();
+        bool isUnpaid = string.Equals(req.PaymentStatus, "unpaid", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(req.ReportType, "unpaid", StringComparison.OrdinalIgnoreCase);
+
+        // 1. Disambiguate fuzzy CustomerName when CustomerId is not yet pinned
+        if (access.CanViewJobs && !req.CustomerId.HasValue && !string.IsNullOrWhiteSpace(req.CustomerName))
+        {
+            var needle = req.CustomerName.Trim();
+            var customers = await _context.Users.AsNoTracking()
+                .Where(u => tids.Contains(u.TenantId) && _context.Jobs.Any(j => j.TenantId == u.TenantId && j.CustomerId == u.UserId))
+                .Select(u => new { u.UserId, u.Name, u.PhoneNo })
+                .Distinct()
+                .ToListAsync(ct);
+
+            var ranked = AiFuzzyEntityMatcher.FilterAndRank(
+                customers, needle, c => new[] { c.Name, c.PhoneNo }, maxResults: 8, threshold: 0.72);
+            var exact = ranked.FirstOrDefault(c => string.Equals(c.Name, needle, StringComparison.OrdinalIgnoreCase));
+            if (exact != null)
+            {
+                req.CustomerId = exact.UserId;
+                req.CustomerName = exact.Name;
+            }
+            else if (ranked.Count == 1)
+            {
+                notes.Add($"Matched client '{needle}' → '{ranked[0].Name}'");
+                req.CustomerId = ranked[0].UserId;
+                req.CustomerName = ranked[0].Name;
+            }
+            else if (ranked.Count > 1)
+            {
+                var action = isUnpaid ? "unpaid jobs" : "report";
+                return ((
+                    $"Multiple clients matched '{needle}'. Please select which one you mean:",
+                    ranked.Select(c => new AiClarificationOptionDto
+                    {
+                        Label = string.IsNullOrWhiteSpace(c.PhoneNo) ? c.Name : $"{c.Name} ({c.PhoneNo})",
+                        Value = $"Show {action} for customerId {c.UserId} client {c.Name}"
+                    }).ToList()
+                ), notes);
+            }
+        }
+
+        // 2. Disambiguate fuzzy VehicleNumber when VehicleId is not yet pinned
+        if (access.CanViewVehicles && !req.VehicleId.HasValue && !string.IsNullOrWhiteSpace(req.VehicleNumber))
+        {
+            var needle = req.VehicleNumber.Trim();
+            var vehicles = await _context.Vehicles.AsNoTracking()
+                .Where(v => tids.Contains(v.TenantId))
+                .Select(v => new { v.VehicleId, v.VehicleNumber, v.ModelName })
+                .ToListAsync(ct);
+            var ranked = AiFuzzyEntityMatcher.FilterAndRank(
+                vehicles, needle, v => new[] { v.VehicleNumber, v.ModelName }, maxResults: 8, threshold: 0.74);
+            var exact = ranked.FirstOrDefault(v => string.Equals(v.VehicleNumber, needle, StringComparison.OrdinalIgnoreCase));
+            if (exact != null)
+            {
+                req.VehicleId = exact.VehicleId;
+                req.VehicleNumber = exact.VehicleNumber;
+            }
+            else if (ranked.Count == 1)
+            {
+                notes.Add($"Matched vehicle '{needle}' → '{ranked[0].VehicleNumber}'");
+                req.VehicleId = ranked[0].VehicleId;
+                req.VehicleNumber = ranked[0].VehicleNumber;
+            }
+            else if (ranked.Count > 1)
+            {
+                return ((
+                    $"Multiple vehicles matched '{needle}'. Please select which one you mean:",
+                    ranked.Select(v => new AiClarificationOptionDto
+                    {
+                        Label = string.IsNullOrWhiteSpace(v.ModelName) ? v.VehicleNumber : $"{v.VehicleNumber} — {v.ModelName}",
+                        Value = $"Show report for vehicleId {v.VehicleId} ({v.VehicleNumber})"
+                    }).ToList()
+                ), notes);
+            }
+        }
+
+        // 3. Disambiguate fuzzy ImplementName when ImplementAssetId is not yet pinned
+        if (access.CanViewImplements && !req.ImplementAssetId.HasValue && !string.IsNullOrWhiteSpace(req.ImplementName))
+        {
+            var needle = req.ImplementName.Trim();
+            var imps = await _context.ImplementAssets.AsNoTracking()
+                .Where(a => tids.Contains(a.TenantId))
+                .Select(a => new { a.ImplementAssetId, a.ImplementCode, a.Name })
+                .ToListAsync(ct);
+            var ranked = AiFuzzyEntityMatcher.FilterAndRank(
+                imps, needle, a => new[] { a.ImplementCode, a.Name }, maxResults: 8, threshold: 0.72);
+            var exact = ranked.FirstOrDefault(a =>
+                string.Equals(a.ImplementCode, needle, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a.Name, needle, StringComparison.OrdinalIgnoreCase));
+            if (exact != null)
+            {
+                req.ImplementAssetId = exact.ImplementAssetId;
+                req.ImplementName = exact.ImplementCode;
+            }
+            else if (ranked.Count == 1)
+            {
+                notes.Add($"Matched implement '{needle}' → '{ranked[0].ImplementCode} — {ranked[0].Name}'");
+                req.ImplementAssetId = ranked[0].ImplementAssetId;
+                req.ImplementName = ranked[0].ImplementCode;
+            }
+            else if (ranked.Count > 1)
+            {
+                return ((
+                    $"Multiple implements matched '{needle}'. Please select which one you mean:",
+                    ranked.Select(a => new AiClarificationOptionDto
+                    {
+                        Label = string.IsNullOrWhiteSpace(a.Name) ? a.ImplementCode : $"{a.ImplementCode} — {a.Name}",
+                        Value = $"Show report for implementAssetId {a.ImplementAssetId} ({a.ImplementCode})"
+                    }).ToList()
+                ), notes);
+            }
+        }
+
+        return (null, notes);
+    }
+
     private async Task<(List<UnifiedAssetGapRow> Rows, string Note)> QueryGapAuditRowsAsync(
         List<long> tids,
         Dictionary<long, string> tenantMap,
