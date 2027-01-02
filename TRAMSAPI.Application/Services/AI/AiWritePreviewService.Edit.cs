@@ -152,6 +152,57 @@ public partial class AiWritePreviewService
             new("ownershipType", "Ownership", "select", new() { "Own", "Rental", "Lease" }),
             new("status", "Status", "select", new() { "Active", "Available", "Maintenance", "Inactive" }),
             new("description", "Notes", "text")
+        },
+        ["update_vehicle"] = new()
+        {
+            new("vehicleNumber", "Vehicle Number", "text"),
+            new("typeName", "Vehicle Type", "text"),
+            new("brandName", "Brand", "text"),
+            new("modelName", "Model", "text"),
+            new("fuelName", "Fuel Type", "text"),
+            new("currentKilometers", "Current KM / Hours", "number"),
+            new("topSpeed", "Top Speed", "number"),
+            new("manufacturingYear", "Manufacturing Year", "number"),
+            new("supportsImplements", "Supports Implements", "select", new() { "Yes", "No" }),
+            new("ownershipType", "Ownership", "select", new() { "Own", "Rental", "Lease" }),
+            new("vehicleStatus", "Status", "select", new() { "Active", "Available", "Maintenance", "Inactive" }),
+            new("description", "Notes", "text")
+        },
+        ["update_implement"] = new()
+        {
+            new("implementName", "Implement Name", "text"),
+            new("implementCategory", "Category", "text"),
+            new("ownershipType", "Ownership", "select", new() { "Own", "Rental", "Lease" }),
+            new("status", "Status", "select", new() { "Active", "Available", "Maintenance", "Inactive" }),
+            new("description", "Notes", "text")
+        },
+        ["update_rate_card"] = new()
+        {
+            new("rateCardName", "Rate Card Name", "text"),
+            new("vehicleTypeName", "Vehicle Type", "text"),
+            new("vehicleNumber", "Vehicle No.", "text"),
+            new("implementCategory", "Implement Category", "text"),
+            new("implementName", "Implement Asset", "text"),
+            new("customerName", "Customer (blank = General)", "text"),
+            new("unitType", "Unit Type", "select", new() { "Hours", "Days", "Kilometers", "Trip", "Load", "Acre", "Ton", "Bag", "Feet", "Fixed" }),
+            new("ratePerUnit", "Rate / Unit (INR)", "number"),
+            new("waitingChargePerHour", "Waiting Charge / Hr (INR)", "number"),
+            new("isActive", "Status", "select", new() { "Active", "Inactive" }),
+            new("description", "Notes", "text")
+        },
+        ["update_user"] = new()
+        {
+            new("name", "Full Name", "text"),
+            new("roleName", "Role", "select", new() { "Client/Customer", "Driver", "Loader/Unloader", "Operator", "Helper", "Conductor", "Owner" }),
+            new("phoneNo", "Mobile Number", "text"),
+            new("alternatePhoneNo", "Alternate Phone", "text"),
+            new("email", "Email", "text"),
+            new("address", "Address", "text"),
+            new("isActive", "Status", "select", new() { "Active", "Inactive" }),
+            new("licenseNo", "License No.", "text"),
+            new("licenseExpiryDate", "License Expiry", "date"),
+            new("experienceYears", "Experience Years", "number"),
+            new("specialization", "Specialization", "text")
         }
     };
 
@@ -197,23 +248,91 @@ public partial class AiWritePreviewService
         return System.Text.RegularExpressions.Regex.Replace(value.Trim(), @"\s*\(new(?:\s+master)?\)\s*$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
     }
 
+    private static string? CleanPreviewVal(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var v = raw.Trim();
+        if (v == "-" ||
+            v.StartsWith("Auto-generated", StringComparison.OrdinalIgnoreCase) ||
+            v.StartsWith("Assigned automatically", StringComparison.OrdinalIgnoreCase) ||
+            v.StartsWith("Set from request", StringComparison.OrdinalIgnoreCase) ||
+            v.StartsWith("Linked in Drivers", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return StripNewSuffix(v);
+    }
+
+    private static string? ExtractNumberToken(string? raw)
+    {
+        var v = CleanPreviewVal(raw);
+        if (v == null) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(v, @"₹?\s*([\d,]+(?:\.\d+)?)");
+        if (!m.Success) return null;
+        var numStr = m.Groups[1].Value.Replace(",", "");
+        return decimal.TryParse(numStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            ? parsed.ToString("0.############################", System.Globalization.CultureInfo.InvariantCulture)
+            : numStr;
+    }
+
     private static string? InferResolvedValueFromChanges(AiActionProposalDto dto, string key)
     {
-        string? Find(string field) =>
-            dto.Changes.FirstOrDefault(c => string.Equals(c.Field, field, StringComparison.OrdinalIgnoreCase))?.After;
+        string? Find(params string[] fields) =>
+            dto.Changes.FirstOrDefault(c => fields.Any(f => string.Equals(c.Field, f, StringComparison.OrdinalIgnoreCase)))?.After;
 
         var ownStatus = Find("Ownership / Status");
         var parts = ownStatus?.Split('/', StringSplitOptions.TrimEntries);
+        var rateRaw = Find("Unit Rate", "Rate Line #1");
+        var unitMatch = rateRaw != null ? System.Text.RegularExpressions.Regex.Match(rateRaw, @"/\s*([A-Za-z]+)\s*$") : null;
+        var vehRaw = CleanPreviewVal(Find("Vehicle", "Vehicle No.", "Vehicle Number"));
+        var plateMatch = vehRaw != null ? System.Text.RegularExpressions.Regex.Match(vehRaw, @"\b([A-Z]{2}\d{1,2}[A-Z]{0,3}\d{3,4}|\d{2}BH\d{4}[A-Z]{1,2})\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) : null;
+        var impRaw = CleanPreviewVal(Find("Implement Asset", "Implement"));
+        var impCode = impRaw?.Split(new[] { " — ", " – ", " - " }, StringSplitOptions.None)[0]?.Trim();
+        var custRaw = CleanPreviewVal(Find("Client / Scope", "Customer", "Client"));
+        var drvProf = CleanPreviewVal(Find("Driver Profile"));
 
         return key switch
         {
-            "implementCategory" or "categoryName" => StripNewSuffix(Find("Category")),
-            "typeName" => StripNewSuffix(Find("Vehicle Type")),
-            "brandName" => StripNewSuffix(Find("Brand")),
-            "fuelName" => StripNewSuffix(Find("Fuel Type")),
-            "count" => Find("Quantity / Count"),
-            "ownershipType" => parts is { Length: >= 1 } ? parts[0] : null,
-            "status" or "vehicleStatus" => parts is { Length: >= 2 } ? parts[1] : null,
+            "rateCardName" => CleanPreviewVal(Find("Rate Card Name")),
+            "implementCategory" => CleanPreviewVal(Find("Implement Category", "Category")),
+            "categoryName" => CleanPreviewVal(Find("Category")),
+            "implementName" => string.Equals(dto.ToolName, "create_rate_card", StringComparison.OrdinalIgnoreCase) || string.Equals(dto.ToolName, "update_rate_card", StringComparison.OrdinalIgnoreCase)
+                ? impCode
+                : CleanPreviewVal(Find("Implement Name")) ?? impCode,
+            "typeName" or "vehicleTypeName" => CleanPreviewVal(Find("Vehicle Type")),
+            "vehicleNumber" => plateMatch?.Success == true ? plateMatch.Groups[1].Value.ToUpperInvariant() : vehRaw,
+            "customerName" => custRaw != null && System.Text.RegularExpressions.Regex.IsMatch(custRaw, @"general\s*\(all customers\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? string.Empty : custRaw,
+            "unitType" => unitMatch?.Success == true ? unitMatch.Groups[1].Value : CleanPreviewVal(Find("Unit Type")),
+            "ratePerUnit" => ExtractNumberToken(rateRaw ?? Find("Rate / Unit")),
+            "waitingChargePerHour" => ExtractNumberToken(Find("Waiting Charge / Hr")),
+            "brandName" => CleanPreviewVal(Find("Brand")),
+            "modelName" => CleanPreviewVal(Find("Model")),
+            "fuelName" => CleanPreviewVal(Find("Fuel Type")),
+            "currentKilometers" or "readingValue" => ExtractNumberToken(Find("Current KM / Hours", "Current Meter Reading", "Meter Reading")),
+            "topSpeed" => ExtractNumberToken(Find("Top Speed")),
+            "manufacturingYear" => ExtractNumberToken(Find("Manufacturing Year")),
+            "supportsImplements" => CleanPreviewVal(Find("Supports Implements")),
+            "count" => CleanPreviewVal(Find("Quantity / Count")),
+            "ownershipType" => CleanPreviewVal(Find("Ownership")) ?? (parts is { Length: >= 1 } ? parts[0] : null),
+            "status" or "vehicleStatus" => CleanPreviewVal(Find("Status")) ?? (parts is { Length: >= 2 } ? parts[1] : null),
+            "isActive" => CleanPreviewVal(Find("Status")),
+            "description" or "notes" => CleanPreviewVal(Find("Notes", "Description")),
+            "title" => CleanPreviewVal(Find("Title", "Expense Title")),
+            "amount" => ExtractNumberToken(Find("Amount", "Amount (INR)")),
+            "vendorName" => CleanPreviewVal(Find("Vendor")),
+            "name" => CleanPreviewVal(Find("Full Name", "Name")),
+            "roleName" => CleanPreviewVal(Find("Assigned Role", "Role")),
+            "phoneNo" => CleanPreviewVal(Find("Mobile Number", "Phone")),
+            "alternatePhoneNo" => CleanPreviewVal(Find("Alternate Phone")),
+            "email" => CleanPreviewVal(Find("Login Email", "Email")),
+            "address" => CleanPreviewVal(Find("Address")),
+            "licenseNo" => CleanPreviewVal(Find("License No.")) ?? (drvProf != null ? System.Text.RegularExpressions.Regex.Replace(drvProf, @"^License\s+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim() : null),
+            "licenseExpiryDate" => CleanPreviewVal(Find("License Expiry")),
+            "experienceYears" => ExtractNumberToken(Find("Experience Years")),
+            "specialization" => CleanPreviewVal(Find("Specialization")),
+            "workLocation" => CleanPreviewVal(Find("Location", "Work Location")),
+            "serviceProviderName" => CleanPreviewVal(Find("Service Center")),
+            "serviceReading" => ExtractNumberToken(Find("Service Reading")),
+            "nextServiceReading" => ExtractNumberToken(Find("Next Service Reading")),
+            "maintenanceTypeName" => CleanPreviewVal(Find("Service Type", "Maintenance Type")),
             _ => null
         };
     }
@@ -261,6 +380,9 @@ public partial class AiWritePreviewService
                 case "expense": merged["expenseId"] = existing.TargetEntityId.Value; break;
                 case "job": merged["jobId"] = existing.TargetEntityId.Value; break;
                 case "vehicle": merged["vehicleId"] = existing.TargetEntityId.Value; break;
+                case "implementasset": merged["implementAssetId"] = existing.TargetEntityId.Value; break;
+                case "ratecard": merged["rateCardId"] = existing.TargetEntityId.Value; break;
+                case "user": merged["userId"] = existing.TargetEntityId.Value; break;
             }
         }
 

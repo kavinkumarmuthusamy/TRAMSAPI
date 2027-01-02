@@ -285,6 +285,7 @@ public partial class AiToolRegistry : IAiToolRegistry
             .Concat(BuildExtendedReadTools())
             .Concat(BuildUnifiedReportTool())
             .Concat(BuildAssetOnboardingTools())
+            .Concat(BuildEntityUpdateTools())
             .ToList();
 
     private static readonly Dictionary<string, AiToolDescriptor> ByName =

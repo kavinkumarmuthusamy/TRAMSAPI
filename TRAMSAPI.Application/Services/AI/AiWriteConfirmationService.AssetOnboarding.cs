@@ -261,7 +261,7 @@ public partial class AiWriteConfirmationService
             }
 
             default:
-                return new(false, ServiceErrorType.Validation, $"Unsupported tool '{toolName}'.", null, null, null);
+                return await ExecuteEntityUpdateToolAsync(perms, toolName, args, ct);
         }
     }
 

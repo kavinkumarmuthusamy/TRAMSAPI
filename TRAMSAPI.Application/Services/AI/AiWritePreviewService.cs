@@ -21,6 +21,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
     private readonly IVehicleService _vehicleService;
     private readonly IMaintenanceTypeService _maintenanceTypeService;
     private readonly IJobService _jobService;
+    private readonly IRateCardService _rateCardService;
     private readonly IJobPaymentService _paymentService;
     private readonly IAmountTallyService _tallyService;
     private readonly IVehicleTypeService _vehicleTypeService;
@@ -43,6 +44,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         IVehicleService vehicleService,
         IMaintenanceTypeService maintenanceTypeService,
         IJobService jobService,
+        IRateCardService rateCardService,
         IJobPaymentService paymentService,
         IAmountTallyService tallyService,
         IVehicleTypeService vehicleTypeService,
@@ -64,6 +66,7 @@ public partial class AiWritePreviewService : IAiWritePreviewService
         _vehicleService = vehicleService;
         _maintenanceTypeService = maintenanceTypeService;
         _jobService = jobService;
+        _rateCardService = rateCardService;
         _paymentService = paymentService;
         _tallyService = tallyService;
         _vehicleTypeService = vehicleTypeService;
@@ -133,8 +136,12 @@ public partial class AiWritePreviewService : IAiWritePreviewService
             "create_user" => await PrepareCreateUserAsync(permissions, conversationId, tool, arguments, ct),
             "create_salary_config" => await PrepareCreateSalaryConfigAsync(permissions, conversationId, tool, arguments, ct),
             "create_vehicle" => await PrepareCreateVehicleAsync(permissions, conversationId, tool, arguments, ct),
+            "update_vehicle" => await PrepareUpdateVehicleAsync(permissions, conversationId, tool, arguments, ct),
             "create_implement" => await PrepareCreateImplementAsync(permissions, conversationId, tool, arguments, ct),
+            "update_implement" => await PrepareUpdateImplementAsync(permissions, conversationId, tool, arguments, ct),
             "create_implements_batch" => await PrepareCreateImplementsBatchAsync(permissions, conversationId, tool, arguments, ct),
+            "update_rate_card" => await PrepareUpdateRateCardAsync(permissions, conversationId, tool, arguments, ct),
+            "update_user" => await PrepareUpdateUserAsync(permissions, conversationId, tool, arguments, ct),
             _ => new AiWritePreviewOutcome(false, false, false, $"No preview handler for '{toolName}'.", null, new())
         };
 
