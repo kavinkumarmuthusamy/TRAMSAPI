@@ -3,7 +3,7 @@
 **Document Version:** 3.0 (Updated `2026-12-28`)  
 **Scope:** Complete Clean Architecture layer graph, project dependencies, and verified module folder layout (`<= 20 KB` source convention) across **`TRAMSAPI`** (`.NET 10.0`), **`TRAMSAI`** (`Python FastAPI`), and **`TRAMSUI`** (`React 18 + TypeScript + Vite`).  
 **Companion References:**
-- [AIDOCUMENT.md](AIDOCUMENT.md) — Complete TRAMS AI System Architecture, Token-Saving Strategy & Write Safety Guide (`v3.0`)
+- [AIDOCUMENT.md](AIDOCUMENT.md) — Complete TRAMS AI System Architecture, Token-Saving Strategy, Gap Audits & Write Safety Guide (`v4.0`)
 - [TRAMS_API_Module_Reference.md](TRAMS_API_Module_Reference.md) — Runtime DI wiring, middleware sequence diagram, cross-layer contracts & module file mapping
 
 ![TRAMS Total System Architecture](./images/trams-total-system-architecture.jpg)
@@ -208,7 +208,7 @@ TRAMSAPI/
 │   │   └── ActiveAccountValidationMiddleware.cs  # Rejects deactivated/deleted users/tenants (60s cache)
 │   ├── Serialization/DateFormatSupport.cs        # DateOnlyModelBinderProvider & DateOnlyModelBinder
 │   └── Controllers/                              # 37 REST Controllers grouped into 11 module subfolders
-│       ├── AI/                                   # AiController (19 endpoints: chat, confirm/cancel/revise, OCR, usage, audits)
+│       ├── AI/                                   # AiController (23 endpoints: chat, confirm/cancel/revise, enrich, OCR, bulk import, open-data, usage, audits)
 │       ├── Auth/                                 # AuthController, TenantRegistrationController
 │       ├── Identity/                             # TenantsController, UsersController, RolesController, UserRolesController, DriversController
 │       ├── AccessControl/                        # MenuController, ActionsController, MenuActionsController, AccessPermissionsController

@@ -271,8 +271,6 @@ public partial class AiRepository
         Add("MaintenanceType", req.MaintenanceType);
         Add("WorkLocation", req.WorkLocation);
         Add("UnitType", req.UnitType);
-        Add("GapType", req.GapType);
-        Add("Query", req.Query);
         return d;
     }
 }
