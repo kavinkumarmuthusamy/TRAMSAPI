@@ -41,6 +41,19 @@ public partial class AiRepository
             .Where(m => tids.Contains(m.TenantId))
             .ToDictionaryAsync(m => m.ImplementationMasterId, m => m.ImplementationName, ct);
 
+        if (!string.IsNullOrWhiteSpace(request.GapType) || reportType is "gaps" or "unmapped_rates" or "rate_by_unit")
+        {
+            var effectiveGap = !string.IsNullOrWhiteSpace(request.GapType)
+                ? request.GapType.Trim().ToLowerInvariant()
+                : reportType == "rate_by_unit" ? "assets_by_rate_unit" : "implements_without_rate";
+            var (gapRows, gapNote) = await QueryGapAuditRowsAsync(tids, tenantMap, masterMap, request, access, effectiveGap, ct);
+            result.ReportType = effectiveGap;
+            result.GapSummaryNote = gapNote;
+            result.Totals = new UnifiedReportSummaryTotals { TotalGapCount = gapRows.Count };
+            result.GapRows = gapRows.Take(limit).ToList();
+            return result;
+        }
+
         bool wantAll = reportType is "comprehensive" or "all" or "profit" or "vehicle" or "implement";
         bool wantJobs = access.CanViewJobs && (wantAll || reportType is "jobs" or "unpaid" or "payments" or "client" or "crew");
         bool wantExpenses = access.CanViewExpenses && access.RestrictToDriverUserId == null &&

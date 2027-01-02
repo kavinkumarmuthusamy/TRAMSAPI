@@ -48,6 +48,8 @@ public partial class AiReadToolExecutor
             ExpenseCategory = AiSecurityHelper.TryGetString(arguments, "expenseCategory"),
             MaintenanceType = AiSecurityHelper.TryGetString(arguments, "maintenanceType"),
             WorkLocation = AiSecurityHelper.TryGetString(arguments, "workLocation"),
+            UnitType = AiSecurityHelper.TryGetString(arguments, "unitType"),
+            GapType = AiSecurityHelper.TryGetString(arguments, "gapType"),
             Query = query,
             Limit = (int)(AiSecurityHelper.TryGetLong(arguments, "limit") ?? 25L)
         };
@@ -61,6 +63,8 @@ public partial class AiReadToolExecutor
             CanViewExpenses: permissions.HasPermission("expenses", "View"),
             CanViewMaintenance: permissions.HasPermission("maintenance", "View"),
             CanViewFinancials: permissions.HasPermission("financials", "View"),
+            CanViewRateCards: permissions.HasPermission("rate_cards", "View"),
+            CanViewSalaryConfigs: permissions.HasPermission("salary_configs", "View"),
             RestrictToDriverUserId: permissions.IsDriverOnly ? permissions.UserId : null,
             IncludeTenantName: permissions.IsAllTenantsScope || targets.Count > 1);
 

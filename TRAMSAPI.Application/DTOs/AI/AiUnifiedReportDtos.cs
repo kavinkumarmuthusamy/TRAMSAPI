@@ -26,6 +26,8 @@ public sealed class AiUnifiedReportRequest
     public string? ExpenseCategory { get; set; }
     public string? MaintenanceType { get; set; }
     public string? WorkLocation { get; set; }
+    public string? UnitType { get; set; }
+    public string? GapType { get; set; }
     public string? Query { get; set; }
     public int Limit { get; set; } = 25;
 }
@@ -39,8 +41,20 @@ public sealed record AiUnifiedReportAccess(
     bool CanViewExpenses,
     bool CanViewMaintenance,
     bool CanViewFinancials,
+    bool CanViewRateCards,
+    bool CanViewSalaryConfigs,
     long? RestrictToDriverUserId,
     bool IncludeTenantName);
+
+public sealed class UnifiedAssetGapRow
+{
+    public string Category { get; set; } = string.Empty;
+    public string CodeOrPlate { get; set; } = string.Empty;
+    public string NameOrLabel { get; set; } = string.Empty;
+    public string StatusLabel { get; set; } = string.Empty;
+    public string? Detail { get; set; }
+    public string? TenantName { get; set; }
+}
 
 public sealed class UnifiedJoinedJobRow
 {
@@ -152,6 +166,7 @@ public sealed class UnifiedReportSummaryTotals
     public int TotalMaintenanceCount { get; set; }
     public int OverdueMaintenanceCount { get; set; }
     public int TotalPayrollTalliesCount { get; set; }
+    public int TotalGapCount { get; set; }
     public decimal? TotalBilled { get; set; }
     public decimal? TotalWaitingCharges { get; set; }
     public decimal? TotalCollected { get; set; }
@@ -178,4 +193,6 @@ public sealed class AiUnifiedReportResult
     public List<UnifiedJoinedExpenseRow> ExpenseRows { get; set; } = new();
     public List<UnifiedJoinedMaintenanceRow> MaintenanceRows { get; set; } = new();
     public List<UnifiedJoinedPayrollRow> PayrollRows { get; set; } = new();
+    public List<UnifiedAssetGapRow> GapRows { get; set; } = new();
+    public string? GapSummaryNote { get; set; }
 }

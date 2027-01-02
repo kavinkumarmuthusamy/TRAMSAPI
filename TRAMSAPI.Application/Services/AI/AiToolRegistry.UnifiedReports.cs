@@ -12,7 +12,9 @@ public partial class AiToolRegistry
             false, false, "reports", "View",
             Schema(new()
             {
-                ["reportType"] = Prop("string", "comprehensive (default - all permitted tables), jobs, vehicle, client, crew, implement, expenses, maintenance, payments, unpaid, profit"),
+                ["reportType"] = Prop("string", "comprehensive (default - all permitted tables), jobs, vehicle, client, crew, implement, expenses, maintenance, payments, unpaid, profit, or gaps"),
+                ["gapType"] = Prop("string", "Optional cross-table anti-join / mapping filter: implements_without_rate, vehicles_without_rate, assets_by_rate_unit, idle_vehicles, idle_implements, vehicles_without_maintenance, drivers_without_salary_config, drivers_expiring_license, jobs_without_crew, expenses_without_asset, inactive_assets"),
+                ["unitType"] = Prop("string", "Optional rate card unit filter (Hours, Days, Kilometers, Acre, Trip, Load, Ton, Bag, Feet, Fixed) for assets_by_rate_unit"),
                 ["groupBy"] = Prop("string", "Optional cross-table aggregation key: none (default), client, vehicle, driver, implement, category, date"),
                 ["fromDate"] = Prop("string", "Optional YYYY-MM-DD start date"),
                 ["toDate"] = Prop("string", "Optional YYYY-MM-DD end date"),
